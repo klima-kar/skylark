@@ -33,6 +33,9 @@ links() {
     link "$REPO/install/solaar-rules.yaml" "$CONF/solaar/rules.yaml"
     link "$REPO/config.toml" "$CONF/dyktafon/config.toml"
     # WHY: T3 knows the "Asystent głosowy" project by this path and can't change a project root.
+    if [ -d "$HOME/Code/asystent" ] && [ ! -L "$HOME/Code/asystent" ]; then
+        rm -rf "$HOME/Code/asystent"
+    fi
     link "$REPO/asystent" "$HOME/Code/asystent"
 }
 

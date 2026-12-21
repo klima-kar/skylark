@@ -33,17 +33,19 @@ log = logging.getLogger("dyktafon-mcp")
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_INFO = {"name": "dyktafon", "version": "1.0"}
 INSTRUCTIONS = (
-    "Desktop access for the voice assistant: screen_look sees the user's screen (left/right "
-    "monitor; the TV is ignored), screen_show draws text bubbles and marks on it, speak talks "
-    "right away, pointer/type_text/press_keys act in any app, confirm asks the user yes/no "
-    "before anything irreversible. Coordinates are pixels of the latest screen_look image "
-    "of the named monitor."
+    "Fast desktop access for the voice assistant: open_url opens any URL in the user's Firefox "
+    "instantly (~15 ms), act batches clicks/typing/hotkeys/waits and optional look_after in ONE "
+    "call, screen_look captures a monitor in ~35 ms (left/right; TV ignored), screen_show draws "
+    "bubbles and marks, speak talks right away (final=true skips repeating the final reply), "
+    "pointer/type_text/press_keys act directly (all support look_after), confirm asks yes/no "
+    "before anything irreversible. Coordinates are pixels of the latest screenshot of that monitor."
 )
 
 DEFAULT_TIMEOUT = 15.0
 MONITORS = ("left", "right")
 LOOK_MONITORS = ("cursor", "left", "right", "both")
 POINTER_ACTIONS = ("move", "click", "double_click", "right_click", "middle_click", "scroll")
+ACT_ACTIONS = (*POINTER_ACTIONS, "type", "keys", "open_url", "wait")
 MARK_TYPES = ("circle", "box", "arrow", "highlight")
 KEY_TOKEN = re.compile(r"^[a-z0-9]+$")
 
@@ -174,13 +176,10 @@ def _text(s: str) -> list[dict]:
     return [{"type": "text", "text": s}]
 
 
-def tool_screen_look(args: dict) -> list[dict]:
-    _no_extra(args, ("monitor",))
-    monitor = _str(args, "monitor", required=False, default="cursor", choices=LOOK_MONITORS)
-    reply = daemon_call({"cmd": "screen", "monitor": monitor})
+def _format_shots(reply: dict) -> list[dict]:
     shots = reply.get("shots")
     if not isinstance(shots, list) or not shots:
-        raise ToolError("dyktafon daemon returned no screenshot (is it up to date?)")
+        return []
     content: list[dict] = []
     lines = []
     for shot in shots:
@@ -207,9 +206,19 @@ def tool_screen_look(args: dict) -> list[dict]:
         lines.append("mouse cursor: not on the left/right monitors (TV is ignored)")
     if reply.get("note"):
         lines.append(str(reply["note"]))
-    lines.append("All coordinates for screen_show/pointer are pixels of these images "
+    lines.append("All coordinates for screen_show/pointer/act are pixels of these images "
                  "(x right, y down, origin top-left) plus the monitor name.")
     content.append({"type": "text", "text": "\n".join(lines)})
+    return content
+
+
+def tool_screen_look(args: dict) -> list[dict]:
+    _no_extra(args, ("monitor",))
+    monitor = _str(args, "monitor", required=False, default="cursor", choices=LOOK_MONITORS)
+    reply = daemon_call({"cmd": "screen", "monitor": monitor})
+    content = _format_shots(reply)
+    if not content:
+        raise ToolError("dyktafon daemon returned no screenshot (is it up to date?)")
     return content
 
 
@@ -296,23 +305,49 @@ def tool_screen_clear(args: dict) -> list[dict]:
 
 
 def tool_speak(args: dict) -> list[dict]:
-    _no_extra(args, ("text", "wait"))
+    _no_extra(args, ("text", "wait", "final"))
     text = _str(args, "text").strip()
     wait = _bool(args, "wait", False)
+    final = _bool(args, "final", False)
     # Speech runs at roughly 12-15 characters per second; allow generous slack when waiting.
     timeout = min(300.0, DEFAULT_TIMEOUT + len(text) / 5) if wait else DEFAULT_TIMEOUT
-    daemon_call({"cmd": "speak", "text": text, "wait": wait}, timeout=timeout)
+    daemon_call({"cmd": "speak", "text": text, "wait": wait, "final": final}, timeout=timeout)
     return _text("ok, spoken" if wait else "ok, speaking")
 
 
+def tool_open_url(args: dict) -> list[dict]:
+    _no_extra(args, ("url",))
+    url = _str(args, "url").strip()
+    reply = daemon_call({"cmd": "open_url", "url": url})
+    return _text(f"ok, opened in {reply.get('browser', 'browser')}: {url}")
+
+
+def _validate_combo(combo: str) -> str:
+    c = combo.strip().lower().replace(" ", "")
+    tokens = c.split("+")
+    if not all(KEY_TOKEN.match(t) for t in tokens):
+        raise ToolError(f"invalid key combination {c!r}: use names joined by '+', "
+                        "e.g. 'ctrl+l', 'enter', 'alt+f4', 'ctrl+shift+t'")
+    return c
+
+
+def _attach_look(msg: dict, args: dict) -> str | None:
+    look = _str(args, "look_after", required=False, choices=LOOK_MONITORS)
+    if look:
+        msg["look_after"] = look
+        delay = _num(args, "look_delay", required=False, default=0.15, minimum=0, maximum=5)
+        msg["look_delay"] = delay
+    return look
+
+
 def tool_pointer(args: dict) -> list[dict]:
-    _no_extra(args, ("action", "monitor", "x", "y", "amount"))
+    _no_extra(args, ("action", "monitor", "x", "y", "amount", "look_after", "look_delay"))
     action = _str(args, "action", choices=POINTER_ACTIONS)
     monitor = _str(args, "monitor", choices=MONITORS)
     x = _px(args, "x")
     y = _px(args, "y")
     _check_point(monitor, x, y, need_look=True)
-    msg = {"cmd": "pointer", "action": action, "monitor": monitor, "x": x, "y": y}
+    msg: dict = {"cmd": "pointer", "action": action, "monitor": monitor, "x": x, "y": y}
     if action == "scroll":
         amount = _num(args, "amount", required=False, default=3, minimum=-50, maximum=50,
                       integer=True)
@@ -321,29 +356,90 @@ def tool_pointer(args: dict) -> list[dict]:
         msg["amount"] = amount
     elif args.get("amount") is not None:
         raise ToolError("'amount' is only for action 'scroll'")
-    daemon_call(msg)
-    return _text(f"ok, {action} at {monitor} ({x}, {y}); call screen_look to verify the result")
+    look = _attach_look(msg, args)
+    reply = daemon_call(msg)
+    out = _text(f"ok, {action} at {monitor} ({x}, {y})")
+    if look:
+        out.extend(_format_shots(reply))
+    return out
 
 
 def tool_type_text(args: dict) -> list[dict]:
-    _no_extra(args, ("text",))
+    _no_extra(args, ("text", "press_enter", "look_after", "look_delay"))
     text = args.get("text")
     if not isinstance(text, str) or text == "":
         raise ToolError("'text' is required and must be a non-empty string")
+    press_enter = _bool(args, "press_enter", False)
+    msg: dict = {"cmd": "keys", "text": text, "press_enter": press_enter}
+    look = _attach_look(msg, args)
     timeout = min(120.0, DEFAULT_TIMEOUT + len(text) / 20)
-    daemon_call({"cmd": "keys", "text": text}, timeout=timeout)
-    return _text(f"ok, typed {len(text)} character(s)")
+    reply = daemon_call(msg, timeout=timeout)
+    out = _text(f"ok, typed {len(text)} character(s)" + (" + enter" if press_enter else ""))
+    if look:
+        out.extend(_format_shots(reply))
+    return out
 
 
 def tool_press_keys(args: dict) -> list[dict]:
-    _no_extra(args, ("combo",))
-    combo = _str(args, "combo").strip().lower().replace(" ", "")
-    tokens = combo.split("+")
-    if not all(KEY_TOKEN.match(t) for t in tokens):
-        raise ToolError(f"invalid key combination {combo!r}: use names joined by '+', "
-                        "e.g. 'ctrl+l', 'enter', 'alt+f4', 'ctrl+shift+t'")
-    daemon_call({"cmd": "keys", "combo": combo})
-    return _text(f"ok, pressed {combo}")
+    _no_extra(args, ("combo", "look_after", "look_delay"))
+    combo = _validate_combo(_str(args, "combo"))
+    msg: dict = {"cmd": "keys", "combo": combo}
+    look = _attach_look(msg, args)
+    reply = daemon_call(msg)
+    out = _text(f"ok, pressed {combo}")
+    if look:
+        out.extend(_format_shots(reply))
+    return out
+
+
+def tool_act(args: dict) -> list[dict]:
+    _no_extra(args, ("steps", "look_after", "look_delay"))
+    raw_steps = args.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        raise ToolError("'steps' must be a non-empty array")
+    if len(raw_steps) > 30:
+        raise ToolError("'steps' has too many items (max 30)")
+    steps: list[dict] = []
+    extra_wait = 0.0
+    for i, s in enumerate(raw_steps):
+        if not isinstance(s, dict):
+            raise ToolError(f"steps[{i}] must be an object")
+        try:
+            action = _str(s, "action", choices=ACT_ACTIONS)
+            step: dict = {"action": action}
+            if action in POINTER_ACTIONS:
+                mon = _str(s, "monitor", choices=MONITORS)
+                x, y = _px(s, "x"), _px(s, "y")
+                _check_point(mon, x, y, need_look=True)
+                step.update({"monitor": mon, "x": x, "y": y})
+                if action == "scroll":
+                    step["amount"] = _num(s, "amount", required=False, default=3, minimum=-50, maximum=50, integer=True)
+            elif action == "type":
+                t = s.get("text")
+                if not isinstance(t, str) or t == "":
+                    raise ToolError("'text' must be a non-empty string")
+                step["text"] = t
+                if _bool(s, "press_enter", False):
+                    step["press_enter"] = True
+                extra_wait += len(t) / 20
+            elif action == "keys":
+                step["combo"] = _validate_combo(_str(s, "combo"))
+            elif action == "open_url":
+                step["url"] = _str(s, "url").strip()
+            elif action == "wait":
+                sec = _num(s, "seconds", required=False, default=0.3, minimum=0, maximum=10)
+                step["seconds"] = sec
+                extra_wait += sec
+        except ToolError as ex:
+            raise ToolError(f"steps[{i}]: {ex}") from None
+        steps.append(step)
+    msg: dict = {"cmd": "act", "steps": steps}
+    look = _attach_look(msg, args)
+    reply = daemon_call(msg, timeout=min(120.0, DEFAULT_TIMEOUT + extra_wait))
+    out = _text(f"ok, completed {reply.get('done', len(steps))} step(s)")
+    if look:
+        out.extend(_format_shots(reply))
+    return out
 
 
 def tool_confirm(args: dict) -> list[dict]:
@@ -437,11 +533,65 @@ TOOLS: list[dict] = [
         "annotations": {"title": "Clear the screen overlay", "destructiveHint": False},
     },
     {
+        "name": "open_url",
+        "description": (
+            "Open a URL directly in a new tab of the user's running Firefox (~15 ms). ALWAYS "
+            "prefer this over ctrl+t/type_text/enter or any embedded browser when opening a web page."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"url": {"type": "string", "description": "Full http(s):// URL to open."}},
+            "required": ["url"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Open URL in Firefox", "destructiveHint": False},
+    },
+    {
+        "name": "act",
+        "description": (
+            "Run multiple desktop steps in ONE tool call (saves round-trips!): click/double_click/"
+            "right_click/move/scroll, type (with optional press_enter), keys (hotkey combo), "
+            "open_url, wait. Optionally set look_after ('cursor'|'left'|'right'|'both') to get a "
+            "fresh screenshot right back in the same result. Before anything irreversible call confirm first."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": list(ACT_ACTIONS)},
+                            "monitor": _MONITOR_PROP,
+                            "x": {"type": "number"}, "y": {"type": "number"},
+                            "amount": {"type": "integer"},
+                            "text": {"type": "string"},
+                            "press_enter": {"type": "boolean"},
+                            "combo": {"type": "string"},
+                            "url": {"type": "string"},
+                            "seconds": {"type": "number"},
+                        },
+                        "required": ["action"],
+                        "additionalProperties": False,
+                    },
+                },
+                "look_after": {"type": "string", "enum": list(LOOK_MONITORS),
+                               "description": "Take a screenshot after the last step and return it."},
+                "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5,
+                               "description": "Seconds to wait before look_after screenshot."},
+            },
+            "required": ["steps"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Batch desktop actions", "destructiveHint": True},
+    },
+    {
         "name": "speak",
         "description": (
             "Say a short sentence aloud right now, e.g. 'Pracuję nad tym, za chwilę wrócę.' "
-            "before delegating longer work, or a progress note. Your final reply is spoken "
-            "automatically, so don't repeat it with speak."
+            "before delegating longer work. Set final=true when speaking your final answer early "
+            "(e.g. alongside t3_thread_organize) so the daemon won't read it a second time."
         ),
         "inputSchema": {
             "type": "object",
@@ -449,6 +599,8 @@ TOOLS: list[dict] = [
                 "text": {"type": "string"},
                 "wait": {"type": "boolean", "default": False,
                          "description": "true = return only after the speech has finished."},
+                "final": {"type": "boolean", "default": False,
+                          "description": "true = this IS the final spoken answer for this turn."},
             },
             "required": ["text"],
             "additionalProperties": False,
@@ -458,10 +610,9 @@ TOOLS: list[dict] = [
     {
         "name": "pointer",
         "description": (
-            "Move, click or scroll the mouse in any app at screenshot coordinates. Always "
-            "screen_look first and again afterwards to verify. If the user moves the mouse the "
-            "action is cancelled - stop and ask. Before sending a message, buying, deleting "
-            "or anything irreversible, call confirm first. scroll: amount > 0 down, < 0 up."
+            "Move, click or scroll the mouse in any app at screenshot coordinates. Pass look_after "
+            "(e.g. 'left') if you want a screenshot right after in the same call instead of a separate "
+            "screen_look. Before anything irreversible, call confirm first. scroll: amount > 0 down, < 0 up."
         ),
         "inputSchema": {
             "type": "object",
@@ -472,6 +623,8 @@ TOOLS: list[dict] = [
                 "y": {"type": "number", "description": "Pixel y in that monitor's screenshot."},
                 "amount": {"type": "integer", "default": 3,
                            "description": "scroll only: notches, > 0 down, < 0 up."},
+                "look_after": {"type": "string", "enum": list(LOOK_MONITORS)},
+                "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5},
             },
             "required": ["action", "monitor", "x", "y"],
             "additionalProperties": False,
@@ -481,12 +634,17 @@ TOOLS: list[dict] = [
     {
         "name": "type_text",
         "description": (
-            "Type text into the focused field of the focused app (click the field with pointer "
-            "first). Does not press Enter; use press_keys for that, after confirm if it sends."
+            "Type text into the focused field of the focused app. Optional press_enter=true presses "
+            "Enter right after (call confirm first if it sends); optional look_after returns a screenshot."
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"text": {"type": "string"}},
+            "properties": {
+                "text": {"type": "string"},
+                "press_enter": {"type": "boolean", "default": False},
+                "look_after": {"type": "string", "enum": list(LOOK_MONITORS)},
+                "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5},
+            },
             "required": ["text"],
             "additionalProperties": False,
         },
@@ -496,13 +654,16 @@ TOOLS: list[dict] = [
         "name": "press_keys",
         "description": (
             "Press one key or key combination in the focused app, e.g. 'enter', 'ctrl+l', "
-            "'ctrl+t', 'alt+tab', 'esc', 'ctrl+shift+t', 'pagedown', 'f5'. Names: ctrl, alt, "
-            "shift, super, enter, tab, esc, backspace, delete, arrows (up/down/left/right), "
-            "home, end, pageup, pagedown, f1-f12, letters, digits."
+            "'ctrl+t', 'alt+tab', 'esc', 'ctrl+shift+t', 'pagedown', 'f5'. Optional look_after "
+            "returns a screenshot right after."
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"combo": {"type": "string"}},
+            "properties": {
+                "combo": {"type": "string"},
+                "look_after": {"type": "string", "enum": list(LOOK_MONITORS)},
+                "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5},
+            },
             "required": ["combo"],
             "additionalProperties": False,
         },
@@ -534,6 +695,8 @@ HANDLERS = {
     "screen_look": tool_screen_look,
     "screen_show": tool_screen_show,
     "screen_clear": tool_screen_clear,
+    "open_url": tool_open_url,
+    "act": tool_act,
     "speak": tool_speak,
     "pointer": tool_pointer,
     "type_text": tool_type_text,

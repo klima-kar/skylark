@@ -36,7 +36,7 @@ class Recorder:
         on_limit: Callable[[], None],
         on_phrase: Callable[[np.ndarray], bool] | None = None,
         pause_s: float = 0.7,
-        min_phrase_s: float = 1.0,
+        min_phrase_s: float = 0.75,
         max_phrase_s: float = 25.0,
     ):
         self.max_seconds = max_seconds
@@ -53,6 +53,7 @@ class Recorder:
         self.started = 0.0
         self.error: str | None = None
         self.phrases = 0
+        self._silence_s = 0.0
 
     def start(self) -> None:
         self.started = time.monotonic()
@@ -94,6 +95,7 @@ class Recorder:
                 silence_s = 0.0
             else:
                 silence_s += secs
+            self._silence_s = silence_s
             phrase_s = (total - self._cut) / RATE
             pause = self.pause_s if phrase_s < self.max_phrase_s else 0.25
             if self.on_phrase and speech_s >= self.min_phrase_s and (silence_s >= pause or phrase_s > 29):
@@ -118,8 +120,11 @@ class Recorder:
     def stop(self) -> np.ndarray:
         """Stop and return what was not sent as a phrase yet (float32, 16 kHz mono)."""
         if self._proc and self._proc.poll() is None:
-            # WHY: the last word is still in flight when the button comes up: keep 150 ms more.
-            time.sleep(0.15)
+            # WHY: keep up to 140 ms after speech ends so the last syllable isn't clipped,
+            # but don't sleep at all when the user already paused before releasing the button.
+            tail = max(0.0, 0.14 - self._silence_s)
+            if tail > 0.005:
+                time.sleep(tail)
             self._proc.terminate()
         if self._thread:
             self._thread.join(timeout=2)

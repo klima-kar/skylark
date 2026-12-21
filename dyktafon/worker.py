@@ -78,8 +78,11 @@ class Worker:
 
     def warmup(self) -> None:
         import numpy as np
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-        silence = np.zeros(SAMPLING_RATE, dtype=np.float32)
+        silence = np.zeros(SAMPLING_RATE // 2, dtype=np.float32)
+        # Warm both Whisper HIP/CPU kernels and the Silero VAD ONNX session up front.
+        get_speech_timestamps(silence, VadOptions(min_speech_duration_ms=200))
         list(self.model.transcribe(silence, language=self.language or "en", beam_size=1)[0])
 
     def prompt_for(self, context: str) -> str | None:
@@ -98,29 +101,36 @@ class Worker:
 
         audio = np.fromfile(path, dtype=np.float32)
         secs = round(audio.shape[0] / SAMPLING_RATE, 2)
-        # WHY: a press with no speech (breath, click) is where Whisper makes things up: skip the decode.
-        speech = get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=200))
+        # WHY: a little silence on both sides helps Silero VAD and Whisper catch the very first/last word.
+        pad = np.zeros(SAMPLING_RATE // 5, dtype=np.float32)
+        padded = np.concatenate([pad, audio, pad])
+        # WHY: run Silero VAD once (skipping both breath/click hallucinations and the redundant
+        # second VAD pass faster-whisper would otherwise do when vad_filter=True).
+        speech = get_speech_timestamps(
+            padded,
+            VadOptions(min_speech_duration_ms=200, min_silence_duration_ms=700, speech_pad_ms=400),
+        )
         if not speech:
             return {"text": "", "secs": secs, "dropped": "no speech"}
-        # WHY: a little silence on both sides helps Whisper with the first and last word.
-        pad = np.zeros(SAMPLING_RATE // 5, dtype=np.float32)
-        audio = np.concatenate([pad, audio, pad])
+        chunks = [padded[s["start"] : s["end"]] for s in speech]
+        audio = np.concatenate(chunks)
+        prompt = self.prompt_for(context)
         segments, info = self.model.transcribe(
             audio,
             language=self.language,
             beam_size=self.args.beam_size,
             hotwords=self.hotwords,
-            initial_prompt=self.prompt_for(context),
+            initial_prompt=prompt,
             condition_on_previous_text=False,
             temperature=[0.0, 0.2, 0.4, 0.6],
             log_prob_threshold=LOGPROB_THRESHOLD,
             no_speech_threshold=NO_SPEECH_THRESHOLD,
             compression_ratio_threshold=COMPRESSION_RATIO_THRESHOLD,
-            vad_filter=True,
-            vad_parameters=VadOptions(min_silence_duration_ms=700, speech_pad_ms=400),
+            vad_filter=False,
             without_timestamps=True,
         )
         kept, dropped = [], []
+        folded_prompt = fold(prompt or "")
         for s in segments:
             text = s.text.strip()
             if not text:
@@ -131,7 +141,7 @@ class Worker:
                 dropped.append(f"loop: {text}")
             elif is_hallucination(text):
                 dropped.append(f"hallucination: {text}")
-            elif len(text) > 20 and fold(text).strip(" .") in fold(self.prompt_for(context) or ""):
+            elif len(text) > 20 and fold(text).strip(" .") in folded_prompt:
                 dropped.append(f"prompt echo: {text}")
             else:
                 kept.append(text)

@@ -103,21 +103,21 @@ subagentowi na Sonnecie, a trudne sprawy na Opusie. Wcześniej mówi Ci głosem 
 - **Pyta o zgodę** przed wysłaniem wiadomości, zakupem, usunięciem czegoś i podobnymi
   rzeczami: pytanie pojawia się na ekranie, słychać je i przychodzi powiadomienie z przyciskami.
   Odpowiadasz kliknięciem albo mówiąc przyciskiem „tak” lub „nie”.
-- **Przeglądarka** to Twój Firefox. Na razie asystent obsługuje go jak każdą aplikację:
-  przez zrzuty ekranu, mysz i skróty klawiszowe.
+- **Przeglądarka** to Twój Firefox (`open_url` otwiera adres bezpośrednio w nowej karcie w ~15 ms;
+  do reszty UI służą zrzuty, `act` / `pointer` i skróty klawiszowe).
 - Tray: **„👁 Asystent widzi ekran”** wyłącza zrzuty ekranu (`screen_share`). Zrzuty leżą w
   `$XDG_RUNTIME_DIR/dyktafon/screen-*.jpg`, zostaje ostatnich 12, a znikają po wylogowaniu.
   Zrzut, który asystent obejrzy, trafia do modelu jak każda wiadomość.
 
 Jak to jest zbudowane:
-- `dyktafon/desk.py` (w demonie): zrzuty (Spectacle: monitor pod kursorem 0,4 s, oba monitory
-  2 s), kursor (skrypt KWin, który odpowiada przez D-Bus `pl.karpiq.Dyktafon`, ok. 3 ms),
-  urządzenia uinput, przeliczanie współrzędnych, potwierdzenia;
-- `dyktafon/overlay.py`: osobny proces Qt z oknami layer-shell na monitorach, które rysuje;
-- `dyktafon/mcp_server.py`: serwer MCP z narzędziami `screen_look`, `screen_show`,
-  `screen_clear`, `speak`, `pointer`, `type_text`, `press_keys`, `confirm`. Każde z nich
-  przekazuje zapytanie do gniazda demona. W Claude Code jest zarejestrowany w zakresie
-  „local” dla tego repo (`install.sh`), bo T3 nie wczytuje `.mcp.json` projektu.
+- `dyktafon/desk.py` (w demonie): zrzuty przez D-Bus `org.kde.KWin.ScreenShot2` (1 monitor ~38 ms,
+  oba ~75 ms; zapasowo Spectacle), kursor (skrypt KWin przez D-Bus `pl.karpiq.Dyktafon`, ~2 ms),
+  `open_url` (Firefox), urządzenia uinput, przeliczanie współrzędnych, potwierdzenia;
+- `dyktafon/overlay.py`: osobny proces Qt z oknami layer-shell na monitorach (rozgrzewany na starcie);
+- `dyktafon/mcp_server.py`: serwer MCP z narzędziami `screen_look`, `screen_show`, `screen_clear`,
+  `open_url`, `act` (pakiet kroków + opcjonalny zrzut `look_after`), `speak`, `pointer`,
+  `type_text`, `press_keys`, `confirm`. Każde przekazuje zapytanie do gniazda demona. W Claude Code
+  jest zarejestrowany w zakresie „local” dla tego repo (`install.sh`), bo T3 nie wczytuje `.mcp.json` projektu.
 - Te same polecenia działają przez gniazdo, np. `{"cmd":"screen","monitor":"cursor"}`.
 
 ## Ikona w trayu

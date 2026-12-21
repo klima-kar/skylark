@@ -52,12 +52,12 @@ vocabulary = ["Claude Code", "Solaar", "GitHub", "gpu-tools", "VRAM", "DPI"]
 # faster-whisper hotwords (on your recordings they helped less than vocabulary)
 hotwords = []
 
-beam_size = 5
+beam_size = 1
 
 # Type phrase by phrase while you speak: a pause of phrase_pause_ms ends a phrase.
 # "gpu" = only when Whisper runs on the GPU (on the CPU each pass takes ~4 s), "always", "never"
 stream = "gpu"
-phrase_pause_ms = 400
+phrase_pause_ms = 320
 
 # Keep the last recordings (WAV in ~/.local/state/dyktafon/clips) to tune models; 0 = none
 keep_clips = 40
@@ -69,6 +69,7 @@ assistant_enabled = true
 assistant_project = "~/Code/asystent"
 assistant_provider = "claudeAgent"
 assistant_model = "claude-haiku-5-5"
+assistant_options = ["effort=low"]
 assistant_confirm_seconds = 0
 # Modifiers held with the button: "ctrl", "shift" or "alt". New thread / continue the last one.
 assistant_new_key = "ctrl"
@@ -88,7 +89,7 @@ tts_volume = 0.6
 
 # Typing: a space after each dictation (so the next one joins on), ms between keys
 trailing_space = true
-type_delay_ms = 2
+type_delay_ms = 0.8
 
 # A short sound when recording starts and stops
 sounds = true
@@ -112,14 +113,15 @@ class Config:
     prompt: str = "Dyktowany tekst z poprawną interpunkcją i polskimi znakami."
     vocabulary: list[str] = field(default_factory=list)
     hotwords: list[str] = field(default_factory=list)
-    beam_size: int = 5
+    beam_size: int = 1
     stream: str = "gpu"
-    phrase_pause_ms: float = 400
+    phrase_pause_ms: float = 320
     keep_clips: int = 40
     assistant_enabled: bool = True
     assistant_project: str = "~/Code/asystent"
     assistant_provider: str = "claudeAgent"
     assistant_model: str = "claude-haiku-5-5"
+    assistant_options: list[str] = field(default_factory=lambda: ["effort=low"])
     assistant_confirm_seconds: float = 0
     assistant_new_key: str = "ctrl"
     assistant_continue_key: str = "shift"
@@ -133,7 +135,7 @@ class Config:
     tts_python: str = "~/.local/share/dyktafon/tts/piper-venv/bin/python"
     tts_max_wait_minutes: float = 20
     trailing_space: bool = True
-    type_delay_ms: float = 2
+    type_delay_ms: float = 0.8
     sounds: bool = True
     sound_volume: float = 0.25
     min_record_seconds: float = 0.35

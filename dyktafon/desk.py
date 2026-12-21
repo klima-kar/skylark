@@ -13,16 +13,19 @@ as the agent sees them. Only the monitors in ``desk_screens`` exist here (the TV
 from __future__ import annotations
 
 import logging
+import os
+import shutil
 import subprocess
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from evdev import AbsInfo, UInput, ecodes as e
 from PyQt6.QtCore import QObject, pyqtClassInfo, pyqtSlot
-from PyQt6.QtDBus import QDBusConnection, QDBusMessage
+from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusUnixFileDescriptor
 from PyQt6.QtGui import QGuiApplication
 
 from .config import RUNTIME_DIR, STATE_DIR
@@ -32,6 +35,16 @@ log = logging.getLogger("dyktafon.desk")
 DBUS_SERVICE = "pl.karpiq.Dyktafon"
 DBUS_IFACE = "pl.karpiq.Dyktafon"
 SHOT_WIDTH = 1568  # WHY: the long edge models see without downscaling; text stays readable
+# QImage::Format -> (Pillow mode, raw decoder mode)
+_KWIN_FORMATS = {
+    4: ("RGB", "BGRX"),   # Format_RGB32
+    5: ("RGBA", "BGRA"),  # Format_ARGB32
+    6: ("RGBA", "BGRA"),  # Format_ARGB32_Premultiplied
+    13: ("RGB", "RGB"),   # Format_RGB888
+    16: ("RGB", "RGBX"),  # Format_RGBX8888
+    17: ("RGBA", "RGBA"), # Format_RGBA8888
+    18: ("RGBA", "RGBA"), # Format_RGBA8888_Premultiplied
+}
 KWIN_SCRIPT = f"""
 var p = workspace.cursorPos;
 callDBus("{DBUS_SERVICE}", "/", "{DBUS_IFACE}", "Cursor", p.x, p.y);
@@ -127,12 +140,22 @@ class Desk:
         self._script = RUNTIME_DIR / "cursor.js"
         self._script.write_text(KWIN_SCRIPT)
         self._clock = threading.Lock()
+        self._shot_lock = threading.Lock()
         self._ptr: UInput | None = None
         self._kbd: UInput | None = None
         self._plock = threading.Lock()
         self._shot_n = 0
         self._confirm: dict | None = None
         threading.Thread(target=self._create_devices, daemon=True, name="desk-uinput").start()
+        if self._overlay_factory:
+            # WHY: pre-warm the layer-shell overlay process at startup so the first draw/click is instant.
+            threading.Thread(target=self._warm_overlay, daemon=True, name="desk-overlay").start()
+
+    def _warm_overlay(self) -> None:
+        try:
+            self.overlay()
+        except Exception as ex:  # noqa: BLE001
+            log.warning("overlay pre-warm failed: %s", ex)
 
     # ---- screens and coordinates ----------------------------------------------------------
 
@@ -214,6 +237,75 @@ class Desk:
         m, x, y = hit
         return {"ok": True, "monitor": m.alias, "x": x, "y": y}
 
+    def _capture_kwin(self, screen_name: str):
+        """Capture one monitor directly from KWin's ScreenShot2 D-Bus interface (~15 ms)."""
+        from PIL import Image
+
+        rfd, wfd = os.pipe()
+        buf = bytearray()
+
+        def reader() -> None:
+            with os.fdopen(rfd, "rb", buffering=0) as f:
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+
+        t = threading.Thread(target=reader, daemon=True)
+        t.start()
+        try:
+            with self._shot_lock:
+                bus = QDBusConnection.sessionBus()
+                msg = QDBusMessage.createMethodCall(
+                    "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2", "CaptureScreen"
+                )
+                fd_arg = QDBusUnixFileDescriptor(wfd)
+                msg.setArguments([screen_name, {"include-cursor": True, "native-resolution": False}, fd_arg])
+                os.close(wfd)
+                wfd = -1
+                reply = bus.call(msg)
+                # WHY: release our dup of wfd immediately so reader() sees EOF as soon as KWin closes its end.
+                del msg, fd_arg
+        finally:
+            if wfd >= 0:
+                os.close(wfd)
+        t.join(timeout=3.0)
+        if reply.type() != QDBusMessage.MessageType.ReplyMessage or not reply.arguments():
+            raise DeskError(f"kwin ScreenShot2: {reply.errorMessage() or 'no reply'}")
+        meta = reply.arguments()[0]
+        w, h, stride, fmt = int(meta["width"]), int(meta["height"]), int(meta["stride"]), int(meta["format"])
+        spec = _KWIN_FORMATS.get(fmt)
+        if spec is None or len(buf) < stride * h:
+            raise DeskError(f"kwin ScreenShot2: unsupported format {fmt} or short read ({len(buf)} < {stride * h})")
+        mode, raw_mode = spec
+        im = Image.frombuffer(mode, (w, h), bytes(buf), "raw", raw_mode, stride, 1)
+        return im if im.mode == "RGB" else im.convert("RGB")
+
+    def _capture_spectacle(self, targets: list[Monitor], single: bool) -> dict[str, "Image.Image"]:
+        """Fallback capture via Spectacle (using uncompressed BMP to skip slow PNG deflate)."""
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory(dir=RUNTIME_DIR) as tmp:
+            raw = Path(tmp) / "shot.bmp"
+            r = subprocess.run(["spectacle", "-b", "-n", "-m" if single else "-f", "-o", str(raw)],
+                               capture_output=True, text=True, timeout=20)
+            if r.returncode != 0 or not raw.exists():
+                raise DeskError(f"spectacle: {(r.stderr or r.stdout).strip()[:200] or r.returncode}")
+            im = Image.open(raw)
+            im.load()
+        out = {}
+        dx0, dy0, dx1, _ = self.desktop
+        for m in targets:
+            if single:
+                crop = im
+            else:
+                k = im.width / (dx1 - dx0)
+                crop = im.crop((round((m.x - dx0) * k), round((m.y - dy0) * k),
+                                round((m.x - dx0 + m.w) * k), round((m.y - dy0 + m.h) * k)))
+            out[m.alias] = crop.convert("RGB")
+        return out
+
     def screenshot(self, which: str = "cursor") -> dict:
         """Screenshots as JPEGs sized for the model; coordinates of the other tools refer to them."""
         from PIL import Image
@@ -228,34 +320,32 @@ class Desk:
         else:
             targets = [self.monitor(which)]
         self._shot_n += 1
-        with tempfile.TemporaryDirectory(dir=RUNTIME_DIR) as tmp:
-            raw = Path(tmp) / "shot.png"
-            # WHY: -m (the monitor under the cursor) takes 0.4 s; -f (everything, 2x) takes 2 s.
+        shot_n = self._shot_n
+        try:
+            images = {m.alias: self._capture_kwin(m.name) for m in targets}
+            via = "kwin"
+        except Exception as ex:  # noqa: BLE001
+            log.warning("kwin screenshot fallback to spectacle: %s", ex)
             single = len(targets) == 1 and hit is not None and targets[0] is hit[0]
-            r = subprocess.run(["spectacle", "-b", "-n", "-m" if single else "-f", "-o", str(raw)],
-                               capture_output=True, text=True, timeout=20)
-            if r.returncode != 0 or not raw.exists():
-                raise DeskError(f"spectacle: {(r.stderr or r.stdout).strip()[:200] or r.returncode}")
-            im = Image.open(raw)
-            im.load()
-        shots = []
-        dx0, dy0, dx1, _ = self.desktop
-        for m in targets:
-            if single:
-                crop = im
-            else:
-                k = im.width / (dx1 - dx0)  # image pixels per logical pixel of the full capture
-                crop = im.crop((round((m.x - dx0) * k), round((m.y - dy0) * k),
-                                round((m.x - dx0 + m.w) * k), round((m.y - dy0 + m.h) * k)))
+            images = self._capture_spectacle(targets, single)
+            via = "spectacle"
+
+        def encode(m: Monitor) -> dict:
             w, h = round(m.w * m.scale), round(m.h * m.scale)
-            out = RUNTIME_DIR / f"screen-{self._shot_n}-{m.alias}.jpg"
-            crop.convert("RGB").resize((w, h), Image.LANCZOS).save(out, quality=82)
-            shots.append({"monitor": m.alias, "name": m.name, "path": str(out), "width": w, "height": h})
+            out = RUNTIME_DIR / f"screen-{shot_n}-{m.alias}.jpg"
+            images[m.alias].resize((w, h), Image.BILINEAR).save(out, quality=80)
+            return {"monitor": m.alias, "name": m.name, "path": str(out), "width": w, "height": h}
+
+        if len(targets) > 1:
+            with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+                shots = list(pool.map(encode, targets))
+        else:
+            shots = [encode(targets[0])]
         self._prune()
         cur = None
         if hit:
             cur = {"monitor": hit[0].alias, "x": hit[1], "y": hit[2]}
-        log.info("screenshot %s in %.2f s", "+".join(s["monitor"] for s in shots), time.monotonic() - t0)
+        log.info("screenshot %s (%s) in %.3f s", "+".join(s["monitor"] for s in shots), via, time.monotonic() - t0)
         return {"ok": True, "shots": shots, "cursor": cur,
                 "note": "Współrzędne dla pozostałych narzędzi: piksele tego obrazu + nazwa monitora."}
 
@@ -328,14 +418,17 @@ class Desk:
         gx, gy = self.to_global(m, x, y)
         with self._plock:
             if action in ("click", "double_click", "right_click", "middle_click"):
-                try:  # WHY: show where the click lands; the user sees the assistant act
-                    self.draw([{"type": "cursor", "monitor": m.alias, "x": x, "y": y}], seconds=1.2, replace=False)
-                except Exception:  # noqa: BLE001
-                    pass
+                # WHY: show where the click lands without blocking mouse movement on overlay IPC.
+                def _mark() -> None:
+                    try:
+                        self.draw([{"type": "cursor", "monitor": m.alias, "x": x, "y": y}], seconds=1.0, replace=False)
+                    except Exception:  # noqa: BLE001
+                        pass
+                threading.Thread(target=_mark, daemon=True).start()
             ptr.write(e.EV_ABS, e.ABS_X, round(gx))
             ptr.write(e.EV_ABS, e.ABS_Y, round(gy))
             ptr.syn()
-            time.sleep(0.08)
+            time.sleep(0.03)
             pos = self.cursor_global()
             if pos and (abs(pos[0] - gx) > 4 or abs(pos[1] - gy) > 4):
                 return {"ok": False, "error": "użytkownik przejął mysz: przerwano"}
@@ -346,7 +439,7 @@ class Desk:
                 for _ in range(abs(n)):
                     ptr.write(e.EV_REL, e.REL_WHEEL, -1 if n > 0 else 1)
                     ptr.syn()
-                    time.sleep(0.02)
+                    time.sleep(0.01)
                 return {"ok": True}
             btn = {"click": e.BTN_LEFT, "double_click": e.BTN_LEFT, "right_click": e.BTN_RIGHT,
                    "middle_click": e.BTN_MIDDLE}.get(action)
@@ -355,10 +448,10 @@ class Desk:
             for _ in range(2 if action == "double_click" else 1):
                 ptr.write(e.EV_KEY, btn, 1)
                 ptr.syn()
-                time.sleep(0.03)
+                time.sleep(0.015)
                 ptr.write(e.EV_KEY, btn, 0)
                 ptr.syn()
-                time.sleep(0.06)
+                time.sleep(0.025)
             return {"ok": True}
 
     def combo(self, combo: str) -> dict:
@@ -370,12 +463,23 @@ class Desk:
             for c in codes:
                 kbd.write(e.EV_KEY, c, 1)
                 kbd.syn()
-                time.sleep(0.015)
+                time.sleep(0.008)
             for c in reversed(codes):
                 kbd.write(e.EV_KEY, c, 0)
                 kbd.syn()
-                time.sleep(0.015)
+                time.sleep(0.008)
         return {"ok": True}
+
+    def open_url(self, url: str) -> dict:
+        """Open a URL directly in the user's running Firefox (or default browser), ~15 ms."""
+        u = url.strip()
+        if not u or not any(u.startswith(p) for p in ("http://", "https://", "file://", "about:")):
+            raise DeskError(f"niepoprawny URL: {url!r}")
+        ff = shutil.which("firefox")
+        cmd = [ff, "--new-tab", u] if ff else ["xdg-open", u]
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log.info("open_url: %s", u[:120])
+        return {"ok": True, "url": u, "browser": "firefox" if ff else "xdg-open"}
 
     # ---- confirmation ---------------------------------------------------------------------
 

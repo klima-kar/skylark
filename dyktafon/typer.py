@@ -98,9 +98,9 @@ class Typer:
         ui.syn()
         time.sleep(delay)
 
-    def type(self, text: str, delay_ms: float = 2) -> bool:
+    def type(self, text: str, delay_ms: float = 0.8) -> bool:
         """Type ``text``; False when cancelled half-way."""
-        delay = max(delay_ms, 0.5) / 1000
+        delay = max(delay_ms, 0.3) / 1000
         self._ready.wait(10)
         if self._ui is None:
             raise OSError(self.error or "wirtualna klawiatura niegotowa")

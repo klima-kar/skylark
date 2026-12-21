@@ -1,8 +1,19 @@
 {
+  "env": {
+    "ENABLE_TOOL_SEARCH": "false",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+  },
   "permissions": {
     "allow": [
       "mcp__dyktafon",
-      "Read(/run/user/1000/dyktafon/**)"
+      "Read(/run/user/1000/dyktafon/**)",
+      "Bash(yt-dlp *)",
+      "Bash(curl *)",
+      "Bash(firefox *)",
+      "Bash(xdg-open *)"
+    ],
+    "deny": [
+      "mcp__claude-in-chrome__*"
     ]
   }
 }
