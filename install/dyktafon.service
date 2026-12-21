@@ -1,6 +1,5 @@
 [Unit]
 Description=Dyktafon - dyktowanie przyciskiem myszy (Whisper)
-Documentation=file://%h/Code/dyktafon/README.md
 PartOf=graphical-session.target
 After=graphical-session.target plasma-plasmashell.service
 

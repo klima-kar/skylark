@@ -1,7 +1,7 @@
 """On-screen drawing overlay for the voice assistant (speech bubbles, rings, arrows...).
 
 Runs as its own process, one transparent, click-through, full-screen layer-shell
-window per screen named in ``--screens``:
+window per screen named in ``--screens`` (none named = every screen):
 
     QT_WAYLAND_SHELL_INTEGRATION=layer-shell /usr/bin/python3 -I overlay.py --screens DP-2,DP-1
 
@@ -17,7 +17,8 @@ Requests (an optional "id" field is echoed back in the reply):
 Errors: {"ok": false, "error": "..."}.  EOF on stdin also exits.
 
 Items (coordinates are global logical desktop pixels; "color" is "#rrggbb"/"#rgb"
-or one of red, orange, yellow, green, blue, violet, white; default #ff5a3c):
+or a name: red, orange, yellow, green, blue, violet tuned for the screen, else an SVG colour
+name; default #ff5a3c):
   {"type": "text", "text": "...", "x":, "y":, "anchor": "auto|above|below|left|right",
    "screen": "DP-2"}            speech bubble; without x/y at the bottom centre of
                                 "screen" (default: first --screens entry)
@@ -26,6 +27,9 @@ or one of red, orange, yellow, green, blue, violet, white; default #ff5a3c):
   {"type": "arrow", "x1":, "y1":, "x2":, "y2":, "label": ""}  label near the tail
   {"type": "highlight", "x":, "y":, "w":, "h":, "label": ""}  dims the rest of the
                                 screen; only the newest highlight is drawn
+  {"type": "svg", "svg": "<path .../>", "x":, "y":, "w":, "h":, "view": [w, h]}  a free drawing
+                                in that rectangle; "view" = its coordinate system when the
+                                markup is not a whole <svg> with its own viewBox
   {"type": "cursor", "x":, "y":}  violet "assistant pointer" (tip at x,y)
 
 The module can also be imported: ``OverlayClient`` spawns and talks to the process.
@@ -45,11 +49,10 @@ import threading
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
+from PyQt6.QtCore import QByteArray, QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QApplication, QWidget
 
-DEFAULT_SCREENS = ("DP-2", "DP-1")
 DEFAULT_COLOR = "#ff5a3c"
 CURSOR_COLOR = "#a78bfa"
 COLOR_NAMES = {
@@ -72,6 +75,7 @@ PULSE_PERIOD = 1.2
 SCREEN_MARGIN = 16.0
 MAX_ITEMS = 64
 MAX_TEXT = 4000
+MAX_SVG = 60_000
 COORD_LIMIT = 100_000.0
 
 
@@ -90,7 +94,7 @@ class OverlayClient:
     ``start`` raises ``OverlayError`` if the process does not become ready.
     """
 
-    def __init__(self, screens=DEFAULT_SCREENS, *, timeout: float = 5.0,
+    def __init__(self, screens=(), *, timeout: float = 5.0,
                  ready_timeout: float = 15.0, log_path: Path | str | None = None):
         if isinstance(screens, str):
             screens = [s for s in screens.split(",") if s.strip()]
@@ -233,8 +237,8 @@ class OverlayClient:
 
 def _server_main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="dyktafon on-screen drawing overlay")
-    ap.add_argument("--screens", default=",".join(DEFAULT_SCREENS),
-                    help="comma-separated QScreen names to draw on")
+    ap.add_argument("--screens", default="",
+                    help="comma-separated QScreen names to draw on (default: all)")
     args = ap.parse_args(argv)
     names = [s.strip() for s in args.screens.split(",") if s.strip()]
 
@@ -310,7 +314,7 @@ def _color(d: dict, default: str = DEFAULT_COLOR) -> "QColor":
     if not isinstance(v, str):
         raise _Invalid("color must be a string")
     s = COLOR_NAMES.get(v.strip().lower(), v.strip())
-    c = QColor(s) if s.startswith("#") else QColor()
+    c = QColor(s)
     if not c.isValid():
         raise _Invalid(f"unknown color {v!r}")
     return c
@@ -640,6 +644,43 @@ class HighlightItem(Item):
             self.label.paint(p)
 
 
+class SvgItem(Item):
+    def __init__(self, ctrl, d):
+        from PyQt6.QtSvg import QSvgRenderer
+
+        super().__init__(ctrl, d)
+        self.rect = QRectF(_num(d, "x"), _num(d, "y"), _num(d, "w", lo=1), _num(d, "h", lo=1))
+        svg = d.get("svg")
+        if not isinstance(svg, str) or not svg.strip():
+            raise _Invalid("svg: 'svg' is empty")
+        if len(svg) > MAX_SVG:
+            raise _Invalid("svg: the drawing is too long")
+        if "<!" in svg.replace("<!--", ""):  # no DOCTYPE: entities could expand without end
+            raise _Invalid("svg: DOCTYPE and CDATA are not allowed")
+        if "<svg" not in svg[:500].lower():
+            view = d.get("view")
+            w, h = view if isinstance(view, list) and len(view) == 2 else (self.rect.width(), self.rect.height())
+            svg = (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                   f'viewBox="0 0 {float(w):g} {float(h):g}">{svg}</svg>')
+        renderer = QSvgRenderer(QByteArray(svg.encode()))
+        if not renderer.isValid():
+            raise _Invalid("svg: not valid SVG")
+        renderer.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
+        # Rendered once: the overlay repaints on every animation frame.
+        self.pixmap = QPixmap(math.ceil(self.rect.width()), math.ceil(self.rect.height()))
+        self.pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(self.pixmap)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        renderer.render(p)
+        p.end()
+
+    def bounds(self):
+        return self.rect
+
+    def paint(self, p, screen, t):
+        p.drawPixmap(self.rect.topLeft(), self.pixmap)
+
+
 class CursorItem(Item):
     animated = True
     # Classic pointer outline, tip at (0, 0), ~31 px tall.
@@ -677,7 +718,7 @@ class CursorItem(Item):
 
 
 ITEM_TYPES = {"text": TextItem, "circle": CircleItem, "box": BoxItem, "arrow": ArrowItem,
-              "highlight": HighlightItem, "cursor": CursorItem}
+              "highlight": HighlightItem, "svg": SvgItem, "cursor": CursorItem}
 
 
 class Group:
@@ -822,7 +863,7 @@ class Controller(QObject):
 
     def _sync_screens(self):
         present = {s.name(): s for s in QApplication.screens()}
-        names = [n for n in self.wanted if n in present]
+        names = [n for n in self.wanted if n in present] if self.wanted else list(present)
         if not names and present:
             prim = QApplication.primaryScreen()
             names = [prim.name()] if prim else [next(iter(present))]

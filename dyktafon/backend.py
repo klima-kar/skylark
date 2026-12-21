@@ -4,7 +4,7 @@ is free (else on the CPU); it stays loaded until ``idle_unload_minutes`` without
 - Loading starts on the button press, so it overlaps with speaking.
 - On the CPU because the GPU was busy: each press checks the GPU again and moves there when
   free; the CPU model serves until the GPU one is ready, then it is unloaded.
-- On the GPU: when another compute process opens /dev/kfd, gpu-tools takes its gpu.lock, or
+- On the GPU: when another compute process opens /dev/kfd, another program takes ``gpu_lock``, or
   VRAM runs out (a game), the GPU model is unloaded and the next dictation goes to the CPU.
 """
 
@@ -106,7 +106,7 @@ class WorkerProc:
                 return False
         return False
 
-    def transcribe(self, audio_file: str, context: str = "", timeout: float = 120) -> dict:
+    def transcribe(self, audio_file: str, context: str = "", assistant: bool = False, timeout: float = 120) -> dict:
         with self._lock:
             self._next_id += 1
             rid = self._next_id
@@ -114,7 +114,7 @@ class WorkerProc:
             self._replies[rid] = q
             try:
                 assert self.proc.stdin
-                req = {"id": rid, "audio": audio_file, "context": context}
+                req = {"id": rid, "audio": audio_file, "context": context, "assistant": assistant}
                 self.proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")
                 self.proc.stdin.flush()
             except (BrokenPipeError, OSError) as ex:
@@ -188,7 +188,7 @@ class Backend:
             "podman", "run", "--rm", "-i", "--name", GPU_CONTAINER,
             "--device", "/dev/kfd", "--device", "/dev/dri",
             "--security-opt", "seccomp=unconfined", "--security-opt", "label=disable", "--ipc", "host",
-            # WHY: required by gpu-tools' AGENTS.md: without it a GPU job once forced a full GPU reset.
+            # WHY: without it a GPU job once forced a full GPU reset.
             "-e", "CT2_CUDA_ALLOCATOR=cub_caching", "-e", "PYTHONWARNINGS=ignore", "-e", "HF_HUB_OFFLINE=1",
             "-v", f"{models}:/data/models:ro", *extra,
             "-v", f"{IO_DIR}:{IO_DIR}",
@@ -206,11 +206,15 @@ class Backend:
                 "--compute", "int8", "--threads", str(self.cfg.cpu_threads), *self._decode_args()]
 
     def _decode_args(self) -> list[str]:
-        args = ["--language", self.cfg.language, "--beam-size", str(self.cfg.beam_size), "--prompt", self.cfg.prompt]
+        args = ["--language", self.cfg.language, "--beam-size", str(self.cfg.beam_size), "--prompt", self.cfg.prompt,
+                "--assistant-prompt", self.cfg.assistant_prompt]
         if self.cfg.hotwords:
             args += ["--hotwords", *self.cfg.hotwords]
         if self.cfg.vocabulary:
             args += ["--vocabulary", *self.cfg.vocabulary]
+        # The names of the user's own pages are what commands mention: no need to list them twice.
+        if names := list(dict.fromkeys([*self.cfg.assistant_vocabulary, *self.cfg.places])):
+            args += ["--assistant-vocabulary", *names]
         return args
 
     def _own_pids(self) -> set[int]:
@@ -225,7 +229,7 @@ class Backend:
         if self.cfg.mode == "cpu":
             return gpu.Verdict(False, "tryb: tylko CPU"), None
         if not gpu.image_exists(self.cfg.image):
-            return gpu.Verdict(False, f"brak obrazu {self.cfg.image} (gpu-tools whisper build)"), None
+            return gpu.Verdict(False, f"brak obrazu {self.cfg.image} (README: Whisper na GPU)"), None
         first: gpu.Verdict | None = None
         for name in self.gpu_models():
             if self.cfg.model_path(name) is None:
@@ -235,7 +239,7 @@ class Backend:
             else:
                 need = MODEL_VRAM_GB.get(name, 5.4)
                 verdict = gpu.check(need, self.cfg.gpu_reserve_gb,
-                                    Path(self.cfg.gpu_tools_gpu_lock).expanduser(), self._own_pids())
+                                    Path(self.cfg.gpu_lock).expanduser(), self._own_pids())
                 if verdict.ok:
                     return verdict, name
             first = first or verdict
@@ -323,14 +327,14 @@ class Backend:
             self._unload("gpu", why)
             self._unload("cpu", why)
 
-    def transcribe(self, audio_file: str, context: str = "") -> dict:
+    def transcribe(self, audio_file: str, context: str = "", assistant: bool = False) -> dict:
         with self._lock:
             self.busy += 1
         try:
             for _attempt in range(3):
                 w = self._pick()
                 try:
-                    reply = w.transcribe(audio_file, context)
+                    reply = w.transcribe(audio_file, context, assistant)
                     reply["backend"] = w.kind
                     reply["model"] = w.model
                     return reply
@@ -385,8 +389,8 @@ class Backend:
                     if self.gpu.ready.is_set() and foreign:
                         names = ", ".join(gpu.process_name(p) for p in sorted(foreign))
                         why = f"ustąpiłem GPU: {names}"
-                    elif gpu.lock_held(Path(self.cfg.gpu_tools_gpu_lock).expanduser()):
-                        why = "ustąpiłem GPU zadaniu gpu-tools"
+                    elif gpu.lock_held(Path(self.cfg.gpu_lock).expanduser()):
+                        why = "ustąpiłem GPU innemu zadaniu (gpu_lock)"
                     elif v and v[1] - v[0] < VRAM_PANIC_GB:
                         why = f"ustąpiłem GPU: brakuje VRAM ({v[1] - v[0]:.1f} GB wolne)"
                     if why and self.busy == 0:

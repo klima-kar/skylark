@@ -6,7 +6,8 @@
   dyktafon cancel            drop the recording / stop typing
   dyktafon ask [-c] TEXT     send TEXT to the T3 voice assistant: a new thread (like Ctrl + button),
                              with -c the last assistant thread (like Shift + button)
-  dyktafon transcribe FILE   transcribe a WAV file and print the text (no typing)
+  dyktafon transcribe FILE   transcribe a WAV file and print the text (no typing);
+                             --assistant = as a command for the assistant
   dyktafon status            what it is doing (JSON with --json)
   dyktafon load [gpu|cpu]    load the model now
   dyktafon unload            unload the model (frees VRAM / RAM)
@@ -59,7 +60,8 @@ def main(argv: list[str]) -> int:
         if len(argv) < 2:
             print("dyktafon transcribe PLIK.wav", file=sys.stderr)
             return 2
-        reply = send({"cmd": "transcribe", "path": str(Path(argv[1]).resolve())}, timeout=180)
+        reply = send({"cmd": "transcribe", "path": str(Path(argv[1]).resolve()),
+                      "assistant": "--assistant" in argv}, timeout=180)
         if reply is None:
             print("dyktafon nie działa (systemctl --user start dyktafon)", file=sys.stderr)
             return 1

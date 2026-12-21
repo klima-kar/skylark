@@ -1,12 +1,13 @@
 """Whisper worker: loads one faster-whisper model and transcribes clips on request.
 
-Runs in two places with the same code: inside the ``gpu-tools-whisper`` ROCm container (GPU)
+Runs in two places with the same code: inside a ROCm container (GPU)
 or in ``~/.local/share/dyktafon/venv`` (CPU). It is self-contained on purpose (stdlib +
 faster-whisper + numpy): the container mounts only this file.
 
 Protocol: JSON lines. Requests on stdin, replies on stdout, logs on stderr.
   -> {"id": 1, "audio": "/io/clip-1.f32", "context": "..."}   raw float32, 16 kHz mono;
-     context = the text dictated just before (a phrase of the same recording), optional
+     context = the text dictated just before (a phrase of the same recording), optional;
+     "assistant": true = a command for the assistant: its own prompt and extra vocabulary
   <- {"id": 1, "text": "...", "secs": 3.2, "ms": 310, "dropped": null}
   -> {"cmd": "quit"}
 At start, after the model is loaded and warmed up:
@@ -27,8 +28,8 @@ SAMPLING_RATE = 16000
 
 log = logging.getLogger("dyktafon.worker")
 
-# WHY: Whisper invents subtitle credits and video outros over silence and breath; the phrases come
-# from gpu-tools' voice-notes/hallucination.py (folded: lower case, no diacritics).
+# WHY: Whisper invents subtitle credits and video outros over silence and breath; these are
+# matched folded (lower case, no diacritics).
 HALLUCINATIONS = (
     "subtitles by", "captioned by", "translated by", "amara.org", "thanks for watching",
     "thank you for watching", "napisy by", "napisy stworzone przez", "napisy pobrane z",
@@ -54,7 +55,7 @@ def is_hallucination(text: str) -> bool:
 
 
 def is_loop(text: str) -> bool:
-    """The same 1-3 word group three times in a row (voice-notes' live loop rule)."""
+    """The same 1-3 word group three times in a row."""
     words = re.sub(r"[^\w\s]", " ", text.lower()).split()
     for n in (1, 2, 3):
         for i in range(len(words) - 3 * n + 1):
@@ -85,17 +86,20 @@ class Worker:
         get_speech_timestamps(silence, VadOptions(min_speech_duration_ms=200))
         list(self.model.transcribe(silence, language=self.language or "en", beam_size=1)[0])
 
-    def prompt_for(self, context: str) -> str | None:
+    def prompt_for(self, context: str, assistant: bool = False) -> str | None:
         """The style hint plus the text just before this phrase, so the phrase continues it
         (casing, spelling of names). Whisper's prompt window is ~224 tokens: keep the tail."""
         context = context.strip()
         if len(context) > 300:
             tail = context[-300:]
             context = tail[tail.find(" ") + 1 :] if " " in tail else tail
-        vocab = ", ".join(v for v in self.args.vocabulary if v)
-        return " ".join(x for x in (self.args.prompt, vocab + "." if vocab else "", context) if x) or None
+        style, names = self.args.prompt, self.args.vocabulary
+        if assistant:
+            style, names = self.args.assistant_prompt or style, [*self.args.assistant_vocabulary, *names]
+        vocab = ", ".join(v for v in names if v)
+        return " ".join(x for x in (style, vocab + "." if vocab else "", context) if x) or None
 
-    def transcribe(self, path: str, context: str = "") -> dict:
+    def transcribe(self, path: str, context: str = "", assistant: bool = False) -> dict:
         import numpy as np
         from faster_whisper.vad import VadOptions, get_speech_timestamps
 
@@ -114,7 +118,7 @@ class Worker:
             return {"text": "", "secs": secs, "dropped": "no speech"}
         chunks = [padded[s["start"] : s["end"]] for s in speech]
         audio = np.concatenate(chunks)
-        prompt = self.prompt_for(context)
+        prompt = self.prompt_for(context, assistant)
         segments, info = self.model.transcribe(
             audio,
             language=self.language,
@@ -172,6 +176,8 @@ def main() -> int:
     # WHY: names listed in the prompt fixed "Cloud Code" -> "Claude Code" on the user's clips; the same
     # names as faster-whisper hotwords did not (bench 2026-12-21).
     p.add_argument("--vocabulary", nargs="*", default=[])
+    p.add_argument("--assistant-prompt", default="")
+    p.add_argument("--assistant-vocabulary", nargs="*", default=[])
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="worker: %(message)s")
 
@@ -194,7 +200,7 @@ def main() -> int:
             break
         t = time.monotonic()
         try:
-            out = worker.transcribe(req["audio"], req.get("context") or "")
+            out = worker.transcribe(req["audio"], req.get("context") or "", bool(req.get("assistant")))
         except Exception as e:  # noqa: BLE001
             out = {"text": "", "error": f"{type(e).__name__}: {e}"}
         out["id"] = req.get("id")

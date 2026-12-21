@@ -6,11 +6,9 @@
   "permissions": {
     "allow": [
       "mcp__dyktafon",
-      "Read(/run/user/1000/dyktafon/**)",
+      "Read(//run/user/*/dyktafon/**)",
       "Bash(yt-dlp *)",
-      "Bash(curl *)",
-      "Bash(firefox *)",
-      "Bash(xdg-open *)"
+      "Bash(curl *)"
     ],
     "deny": [
       "mcp__claude-in-chrome__*"

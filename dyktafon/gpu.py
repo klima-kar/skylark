@@ -1,7 +1,7 @@
-"""Is the GPU free for dictation? VRAM, other ROCm (KFD) processes, gpu-tools' GPU lock.
+"""Is the GPU free for dictation? VRAM, other ROCm (KFD) processes, a shared GPU lock file.
 
-gpu-tools' rule: never run GPU work alongside other GPU work. So dictation loads on the GPU only
-when no other compute process holds /dev/kfd and gpu-tools' gpu.lock is free, and it leaves the
+Never run GPU work alongside other GPU work: dictation loads on the GPU only
+when no other compute process holds /dev/kfd and the lock file (``gpu_lock``) is free, and it leaves the
 GPU as soon as one shows up. Games don't use KFD; for them the VRAM check is what counts.
 """
 
@@ -56,6 +56,8 @@ def process_name(pid: int) -> str:
 
 def lock_held(path: Path) -> bool:
     """Someone holds a flock on ``path`` (read from /proc/locks: testing it would take it)."""
+    if path == Path():  # gpu_lock = ""
+        return False
     try:
         st = path.stat()
     except OSError:
@@ -103,7 +105,7 @@ def check(need_gb: float, reserve_gb: float, lock: Path, own_pids: set[int] = fr
         names = ", ".join(process_name(p) for p in sorted(foreign))
         return Verdict(False, f"GPU liczy coś innego ({names})")
     if lock_held(lock):
-        return Verdict(False, "zadanie GPU gpu-tools trwa (gpu.lock)")
+        return Verdict(False, "trwa inne zadanie GPU (gpu_lock)")
     v = vram_gb()
     if v is not None:
         used, total = v

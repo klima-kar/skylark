@@ -24,6 +24,7 @@ from . import config, icons, keys
 from .audio import RATE, Recorder, Sounds
 from .backend import IO_DIR, Backend, WorkerError
 from .desk import Desk, DeskError
+from .kwin import KWinError
 from .tts import Speaker
 from .typer import Typer
 
@@ -32,6 +33,10 @@ log = logging.getLogger("dyktafon")
 HISTORY_KEEP = 50
 ASSISTANT_STATE = config.STATE_DIR / "assistant.json"  # the last assistant thread (Shift continues it)
 HISTORY_MENU = 10
+
+
+# Desktop commands refused while the screen is locked.
+LOCKED_OUT = {"screen", "open_url", "window", "open_app", "pointer", "keys", "act", "confirm"}
 
 
 @dataclass
@@ -61,6 +66,7 @@ class Session:
     # Text for the T3 voice assistant instead of the cursor: "new" (Ctrl) = new thread,
     # "continue" (Shift) = the last assistant thread. None = type it.
     assistant: str | None = None
+    answered: bool = False  # it answered a confirmation instead of being typed
 
     @property
     def text(self) -> str:
@@ -97,7 +103,8 @@ class Bridge(QObject):
     done = pyqtSignal(dict)
 
 
-DESK_COMMANDS = {"screen", "cursor", "overlay", "speak", "pointer", "keys", "confirm", "open_url", "act"}
+DESK_COMMANDS = {"screen", "cursor", "overlay", "speak", "pointer", "keys", "confirm", "open_url", "act",
+                 "monitors", "find_page", "windows", "window", "open_app"}
 
 
 class Daemon:
@@ -118,7 +125,7 @@ class Daemon:
         if self.cfg.tts_enabled:
             threading.Thread(target=self.speaker.warm, daemon=True, name="tts-warm").start()
         self.backend = Backend(self.cfg, self.bridge.changed.emit, self.bridge.notify.emit)
-        self.desk = Desk(list(self.cfg.desk_screens), say=self._say_now, overlay_factory=self._make_overlay)
+        self.desk = Desk(self.cfg, say=self._say_now, overlay_factory=self._make_overlay)
 
         self.recorder: Recorder | None = None
         self.last_release_t = 0.0
@@ -188,7 +195,7 @@ class Daemon:
                 if cmd == "status":
                     reply = self.status_dict()
                 elif cmd == "transcribe":
-                    reply = self.transcribe_file(msg.get("path", ""))
+                    reply = self.transcribe_file(msg.get("path", ""), bool(msg.get("assistant")))
                 elif cmd in DESK_COMMANDS:
                     reply = self.desk_command(msg)
                 else:
@@ -214,6 +221,9 @@ class Daemon:
         try:
             if cmd in ("screen", "cursor") and not self.cfg.screen_share:
                 return {"ok": False, "error": "użytkownik wyłączył podgląd ekranu (tray: „Asystent widzi ekran”)"}
+            # WHY: on the lock screen keys land in the password field, and screenshots are black.
+            if cmd in LOCKED_OUT and self.desk.locked():
+                return {"ok": False, "error": "ekran jest zablokowany: najpierw użytkownik musi go odblokować"}
             if cmd == "screen":
                 return self.desk.screenshot(str(msg.get("monitor") or "cursor"))
             if cmd == "cursor":
@@ -232,7 +242,20 @@ class Daemon:
                 self._say_now(text, bool(msg.get("wait")))
                 return {"ok": True}
             if cmd == "open_url":
-                return self.desk.open_url(str(msg.get("url") or ""))
+                return self._maybe_look_after(self.desk.open_url(str(msg.get("url") or ""), msg.get("browser")), msg)
+            if cmd == "monitors":
+                return self.desk.monitor_list()
+            if cmd == "find_page":
+                return self.desk.find_page(str(msg.get("query") or ""), int(msg.get("limit") or 5),
+                                           bool(msg.get("open")), msg.get("browser"))
+            if cmd == "windows":
+                return self.desk.window_list()
+            if cmd == "window":
+                res = self.desk.window(str(msg.get("query") or ""), str(msg.get("action") or "focus"), msg.get("monitor"))
+                return self._maybe_look_after(res, msg)
+            if cmd == "open_app":
+                res = self.desk.open_app(str(msg.get("query") or ""), msg.get("monitor"), bool(msg.get("new")))
+                return self._maybe_look_after(res, msg)
             if cmd == "pointer":
                 if self.recorder:
                     return {"ok": False, "error": "użytkownik właśnie mówi: spróbuj za chwilę"}
@@ -260,7 +283,7 @@ class Daemon:
                 return self._maybe_look_after(res, msg)
             if cmd == "confirm":
                 return self.desk.confirm(str(msg.get("text") or "Czy mogę?"), float(msg.get("timeout") or 30))
-        except DeskError as ex:
+        except (DeskError, KWinError) as ex:
             return {"ok": False, "error": str(ex)}
         except Exception as ex:  # noqa: BLE001
             log.exception("desk %s", cmd)
@@ -319,7 +342,7 @@ class Daemon:
     def _make_overlay(self):
         from .overlay import OverlayClient
 
-        client = OverlayClient(list(self.cfg.desk_screens))
+        client = OverlayClient([m.name for m in self.desk.monitors.values()])
         client.start()
         return client
 
@@ -338,7 +361,7 @@ class Daemon:
         session.screen_thread = t  # type: ignore[attr-defined]
         t.start()
 
-    def transcribe_file(self, path: str) -> dict:
+    def transcribe_file(self, path: str, assistant: bool = False) -> dict:
         """Transcribe a WAV or raw float32 16 kHz file without typing it (for tests)."""
         try:
             audio = load_audio(path)
@@ -347,7 +370,7 @@ class Daemon:
             self.backend.prepare()
             t = time.monotonic()
             try:
-                reply = self.backend.transcribe(str(clip))
+                reply = self.backend.transcribe(str(clip), assistant=assistant)
             finally:
                 clip.unlink(missing_ok=True)
             reply["wait_ms"] = round((time.monotonic() - t) * 1000)
@@ -539,7 +562,7 @@ class Daemon:
     def _t3(self) -> tuple[list[str], dict[str, str]]:
         """The t3 CLI command. WHY: ~/.local/bin/t3 mounts the AppImage on every call (~0.35 s);
         while the desktop app runs, its mount already has the CLI: run that directly."""
-        app = Path.home() / "Applications/t3code/T3-Code-x86_64.AppImage"
+        app = Path(self.cfg.t3_appimage).expanduser()
         env = dict(os.environ)
         cache_dir = config.RUNTIME_DIR / "node-cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -667,7 +690,8 @@ class Daemon:
         s = shot["shots"][0]
         cur = shot.get("cursor")
         where = f"; kursor: x={cur['x']}, y={cur['y']}" if cur and cur.get("monitor") == s["monitor"] else ""
-        side = {"left": "lewy", "right": "prawy"}.get(s["monitor"], s["monitor"])
+        side = {"left": "lewy", "right": "prawy", "middle": "środkowy", "top": "górny", "bottom": "dolny",
+                "main": "jedyny"}.get(s["monitor"], s["monitor"])
         return (f"\n\n[dyktafon: ekran użytkownika w chwili polecenia, monitor {s['monitor']} ({side}): "
                 f"{s['path']} ({s['width']}x{s['height']}{where}). Obejrzyj go (Read) tylko jeśli "
                 f"polecenie dotyczy tego, co widać.]")
@@ -723,15 +747,16 @@ class Daemon:
                 self.stage = "transcribing"
                 self.bridge.changed.emit()
                 if job.audio.size >= RATE * 0.25:
-                    reply = self.backend.transcribe(str(path), context=ses.text)
+                    reply = self.backend.transcribe(str(path), context=ses.text, assistant=bool(ses.assistant))
                     text = reply.get("text", "")
                     ses.backends.add(reply.get("backend") or "?")
                     ses.models.add(reply.get("model") or "?")
                     ses.ms += int(reply.get("ms") or 0)
                     if reply.get("dropped"):
                         ses.dropped.append(reply["dropped"])
-                    if text and not ses.assistant and self.desk.confirm_pending and self.desk.answer(text):
+                    if text and not ses.assistant and (ses.answered or self.desk.answer(text)):
                         log.info("dictation answered a confirmation: %s", text)
+                        ses.answered = True  # the rest of this recording belongs to the answer too
                         ses.texts.append(text)
                     elif text and ses.assistant:
                         ses.texts.append(text)
@@ -753,7 +778,11 @@ class Daemon:
             if job.final:
                 released = getattr(ses, "released", None)
                 ses.first_text_after = round(time.monotonic() - released, 2) if released else None
-                if ses.assistant and ses.text and not ses.errors:
+                # WHY here, with the whole text: "tak, ale najpierw…" must not count as a yes. Shift talks
+                # to the thread that asks, so whatever is said answers it; Ctrl only with a clear yes or no.
+                if ses.assistant and not ses.errors and self.desk.answer(ses.text, free=ses.assistant == "continue"):
+                    log.info("assistant command answered a confirmation: %s", ses.text)
+                elif ses.assistant and ses.text and not ses.errors:
                     log.info("assistant: text ready %.2f s after release", ses.first_text_after or 0)
                     threading.Thread(target=self._to_assistant, args=(ses,), daemon=True, name="assistant").start()
                 self.bridge.done.emit({"session": ses})
@@ -1049,23 +1078,26 @@ class Daemon:
             lines = config.CONFIG_FILE.read_text(encoding="utf-8").splitlines()
         except OSError:
             return
-        for i, line in enumerate(lines):
+        # Tables ([places]) come last in TOML: settings stay above the first one.
+        end = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+        for i, line in enumerate(lines[:end]):
             if line.split("=", 1)[0].strip() == key and not line.lstrip().startswith("#"):
                 lines[i] = f"{key} = {value}"
                 break
         else:
-            lines.append(f"{key} = {value}")
+            lines.insert(end, f"{key} = {value}")
         config.CONFIG_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def reload_config(self) -> None:
         cfg, err = config.load()
         if err:
             self.show_message("Dyktafon: ustawienia", err)
-        model_changed = (cfg.gpu_model, cfg.cpu_model, cfg.language, cfg.prompt, cfg.hotwords, cfg.vocabulary, cfg.beam_size) != (
-            self.cfg.gpu_model, self.cfg.cpu_model, self.cfg.language, self.cfg.prompt, self.cfg.hotwords,
-            self.cfg.vocabulary, self.cfg.beam_size)
+        keys_ = ("gpu_model", "cpu_model", "language", "prompt", "hotwords", "vocabulary", "beam_size",
+                 "assistant_prompt", "assistant_vocabulary", "places")
+        model_changed = any(getattr(cfg, k) != getattr(self.cfg, k) for k in keys_)
         self.cfg.__dict__.update(cfg.__dict__)
         self.sounds = Sounds(config.STATE_DIR / "sounds", self.cfg.sound_volume)
+        self.desk._read_screens()
         if model_changed:
             self.backend.unload_all("ustawienia modelu zmienione: załaduję go od nowa")
         self.show_message("Dyktafon", "Ustawienia przeładowane")

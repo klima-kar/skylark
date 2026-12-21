@@ -6,7 +6,7 @@ reads one JSON line back and turns it into MCP content. The daemon does the real
 
 Run it standard-library only, e.g. in a Claude Code MCP config:
 
-    /usr/bin/python3 -I /home/user/Code/dyktafon/dyktafon/mcp_server.py
+    /usr/bin/python3 -I <repo>/dyktafon/mcp_server.py
 
 MCP transport: newline-delimited JSON-RPC 2.0 on stdin/stdout; logs go to stderr only.
 
@@ -33,20 +33,22 @@ log = logging.getLogger("dyktafon-mcp")
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_INFO = {"name": "dyktafon", "version": "1.0"}
 INSTRUCTIONS = (
-    "Fast desktop access for the voice assistant: open_url opens any URL in the user's Firefox "
-    "instantly (~15 ms), act batches clicks/typing/hotkeys/waits and optional look_after in ONE "
-    "call, screen_look captures a monitor in ~35 ms (left/right; TV ignored), screen_show draws "
-    "bubbles and marks, speak talks right away (final=true skips repeating the final reply), "
-    "pointer/type_text/press_keys act directly (all support look_after), confirm asks yes/no "
-    "before anything irreversible. Coordinates are pixels of the latest screenshot of that monitor."
+    "Fast desktop access for the voice assistant. Pages: find_page finds the user's own pages by "
+    "name (bookmarks, history) and can open the best one, open_url opens a known address in their "
+    "browser. Windows: window_list, window (focus, move to a monitor, maximize, close...), open_app. "
+    "Screen: screen_look captures a monitor in ~35 ms, screen_show draws bubbles, marks and SVG. "
+    "Hands: act batches clicks/typing/hotkeys/waits in ONE call; pointer/type_text/press_keys do one. "
+    "Most take look_after for a screenshot in the same result. speak talks right away (final=true: "
+    "the final reply is not read again), confirm asks yes/no before anything irreversible. "
+    "Coordinates are pixels of the latest screenshot of that monitor."
 )
 
 DEFAULT_TIMEOUT = 15.0
-MONITORS = ("left", "right")
-LOOK_MONITORS = ("cursor", "left", "right", "both")
+LOOK_EXTRA = ("cursor", "all", "both")
 POINTER_ACTIONS = ("move", "click", "double_click", "right_click", "middle_click", "scroll")
 ACT_ACTIONS = (*POINTER_ACTIONS, "type", "keys", "open_url", "wait")
-MARK_TYPES = ("circle", "box", "arrow", "highlight")
+MARK_TYPES = ("circle", "box", "arrow", "highlight", "svg")
+WINDOW_ACTIONS = ("focus", "move", "maximize", "restore", "minimize", "fullscreen", "left_half", "right_half", "close")
 KEY_TOKEN = re.compile(r"^[a-z0-9]+$")
 
 
@@ -152,22 +154,36 @@ def _no_extra(args: dict, allowed: tuple[str, ...]) -> None:
 
 # ---- tools -------------------------------------------------------------------------------
 
-# Screenshot size per monitor, to catch out-of-range coordinates. WHY preset: the daemon's scale
-# is fixed (2560x1440 -> 1568x882), and the agent often sees the screen as a file attached to the
-# command (Read), not through screen_look; pointer must work then too.
-_last_size: dict[str, tuple[int, int]] = {"left": (1568, 882), "right": (1568, 882)}
-_size_lock = threading.Lock()
+# The user's monitors: alias -> (connector name, screenshot width, height). Asked from the daemon.
+_monitors: dict[str, tuple[str, int, int]] = {}
+_mon_lock = threading.Lock()
 
 
-def _check_point(monitor: str, x, y, what: str = "point", need_look: bool = False) -> None:
-    with _size_lock:
-        size = _last_size.get(monitor)
-    if size is None:
-        if need_look:
-            raise ToolError(f"no screenshot of the {monitor} monitor yet: call screen_look first "
-                            "(coordinates are pixels of that image)")
-        return
-    w, h = size
+def monitors(refresh: bool = False) -> dict[str, tuple[str, int, int]]:
+    with _mon_lock:
+        if refresh or not _monitors:
+            reply = daemon_call({"cmd": "monitors"})
+            _monitors.clear()
+            for m in reply.get("monitors") or []:
+                _monitors[m["alias"]] = (m["name"], int(m["width"]), int(m["height"]))
+        return dict(_monitors)
+
+
+def _monitor(args: dict, key: str = "monitor", *, required: bool = True, extra: tuple[str, ...] = ()) -> str | None:
+    """A monitor argument as its alias; its connector name ("DP-1") works too."""
+    v = _str(args, key, required=required)
+    if v is None or v in extra:
+        return v
+    for refresh in (False, True):  # a monitor may have been plugged in since
+        known = monitors(refresh)
+        for alias, (name, _, _) in known.items():
+            if v in (alias, name):
+                return alias
+    raise ToolError(f"'{key}' must be one of {', '.join((*extra, *known))} (got {v!r})")
+
+
+def _check_point(monitor: str, x, y, what: str = "point") -> None:
+    _, w, h = monitors()[monitor]
     if not (0 <= x < w and 0 <= y < h):
         raise ToolError(f"{what} ({x}, {y}) is outside the {monitor} screenshot ({w}x{h} px)")
 
@@ -192,9 +208,6 @@ def _format_shots(reply: dict) -> list[dict]:
         ext = os.path.splitext(path)[1].lower()
         mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
         mon, w, h = shot.get("monitor"), shot.get("width"), shot.get("height")
-        if mon in MONITORS and isinstance(w, int) and isinstance(h, int):
-            with _size_lock:
-                _last_size[mon] = (w, h)
         lines.append(f"{mon} monitor ({shot.get('name', '?')}): image {w}x{h} px")
         content.append({"type": "text", "text": f"[{mon} monitor]"})
         content.append({"type": "image", "data": base64.b64encode(data).decode("ascii"),
@@ -203,7 +216,7 @@ def _format_shots(reply: dict) -> list[dict]:
     if isinstance(cur, dict) and cur.get("monitor"):
         lines.append(f"mouse cursor: {cur['monitor']} monitor at x={cur.get('x')}, y={cur.get('y')}")
     else:
-        lines.append("mouse cursor: not on the left/right monitors (TV is ignored)")
+        lines.append("mouse cursor: on a screen the assistant does not see")
     if reply.get("note"):
         lines.append(str(reply["note"]))
     lines.append("All coordinates for screen_show/pointer/act are pixels of these images "
@@ -214,7 +227,7 @@ def _format_shots(reply: dict) -> list[dict]:
 
 def tool_screen_look(args: dict) -> list[dict]:
     _no_extra(args, ("monitor",))
-    monitor = _str(args, "monitor", required=False, default="cursor", choices=LOOK_MONITORS)
+    monitor = _monitor(args, required=False, extra=LOOK_EXTRA) or "cursor"
     reply = daemon_call({"cmd": "screen", "monitor": monitor})
     content = _format_shots(reply)
     if not content:
@@ -228,13 +241,19 @@ def _mark_item(i: int, m) -> dict:
     where = f"marks[{i}]"
     try:
         kind = _str(m, "type", choices=MARK_TYPES)
-        monitor = _str(m, "monitor", choices=MONITORS)
+        monitor = _monitor(m)
         item: dict = {"type": kind, "monitor": monitor}
         if kind == "arrow":
             for k in ("x1", "y1", "x2", "y2"):
                 item[k] = _px(m, k)
             _check_point(monitor, item["x1"], item["y1"], "arrow start")
             _check_point(monitor, item["x2"], item["y2"], "arrow end")
+        elif kind == "svg":
+            item["svg"] = _str(m, "svg")
+            box = {k: _num(m, k, required=False, minimum=0) for k in ("x", "y", "w", "h")}
+            if None in box.values() and any(v is not None for v in box.values()):
+                raise ToolError("give all of x, y, w, h for the drawing, or none (the whole monitor)")
+            item.update({k: v for k, v in box.items() if v is not None})
         else:
             item["x"] = _px(m, "x")
             item["y"] = _px(m, "y")
@@ -268,21 +287,13 @@ def tool_screen_show(args: dict) -> list[dict]:
     items = [_mark_item(i, m) for i, m in enumerate(marks)]
     if text is not None and text.strip():
         bubble: dict = {"type": "text", "text": text.strip()}
-        monitor = _str(args, "monitor", required=False, choices=MONITORS)
+        monitor = _monitor(args, required=False)
         x = _px(args, "x", required=False)
         y = _px(args, "y", required=False)
         if (x is None) != (y is None):
             raise ToolError("give both 'x' and 'y' for the bubble, or neither")
         if x is not None and not monitor:
             raise ToolError("'monitor' is required when the bubble has x/y")
-        if monitor is None:
-            # Default to the monitor the user is looking at (where the mouse is).
-            try:
-                cur = daemon_call({"cmd": "cursor"})
-                if cur.get("monitor") in MONITORS:
-                    monitor = cur["monitor"]
-            except ToolError:
-                pass
         if monitor:
             bubble["monitor"] = monitor
         if x is not None:
@@ -316,10 +327,77 @@ def tool_speak(args: dict) -> list[dict]:
 
 
 def tool_open_url(args: dict) -> list[dict]:
-    _no_extra(args, ("url",))
+    _no_extra(args, ("url", "browser", "look_after", "look_delay"))
     url = _str(args, "url").strip()
-    reply = daemon_call({"cmd": "open_url", "url": url})
-    return _text(f"ok, opened in {reply.get('browser', 'browser')}: {url}")
+    msg: dict = {"cmd": "open_url", "url": url, "browser": _str(args, "browser", required=False)}
+    look = _attach_look(msg, args)
+    reply = daemon_call(msg)
+    out = _text(f"ok, opened in {reply.get('browser', 'browser')}: {url}"
+                + (f"\nNOTE: {reply['note']}" if reply.get("note") else ""))
+    return out + (_format_shots(reply) if look else [])
+
+
+def tool_find_page(args: dict) -> list[dict]:
+    _no_extra(args, ("query", "open", "limit", "browser"))
+    msg = {"cmd": "find_page", "query": _str(args, "query"), "open": _bool(args, "open", False),
+           "limit": _num(args, "limit", required=False, default=5, minimum=1, maximum=20, integer=True),
+           "browser": _str(args, "browser", required=False)}
+    reply = daemon_call(msg)
+    pages = reply.get("pages") or []
+    if not pages:
+        return _text("nothing like that in the user's saved addresses, bookmarks or history. Try another name, "
+                     "search the web, or ask the user; do not guess an address")
+    lines = [f"- {p['title'][:100]} | {p['url'][:300]} | {p['source']}"
+             + (f", {p['visits']} visits" if p.get("visits") else "") for p in pages]
+    opened = reply.get("opened")
+    head = (f"ok, opened in {opened['browser']}: {pages[0]['url'][:300]}" if opened
+            else "not opened: no clear winner, pick one and call open_url" if msg["open"] else "best first:")
+    return _text("\n".join([head, *lines]))
+
+
+def _window_line(w: dict) -> str:
+    where = f"{w['monitor']}" + (f" x={w['x']} y={w['y']} {w['w']}x{w['h']}" if "x" in w else "")
+    state = f" [{', '.join(w['state'])}]" if w.get("state") else ""
+    return f"- {w['app']}: {w['title']} | {where}{state} | id {w['id']}"
+
+
+def tool_window_list(args: dict) -> list[dict]:
+    _no_extra(args, ())
+    wins = daemon_call({"cmd": "windows"}).get("windows") or []
+    return _text("\n".join(["open windows, topmost first:", *map(_window_line, wins)]) if wins else "no open windows")
+
+
+def tool_window(args: dict) -> list[dict]:
+    _no_extra(args, ("window", "action", "monitor", "look_after", "look_delay"))
+    action = _str(args, "action", required=False, default="focus", choices=WINDOW_ACTIONS)
+    msg: dict = {"cmd": "window", "query": _str(args, "window"), "action": action,
+                 "monitor": _monitor(args, required=False)}
+    look = _attach_look(msg, args)
+    reply = daemon_call(msg)
+    now = reply.get("window")
+    lines = [f"ok, {action}. The window now:", _window_line(now)] if now else [f"ok, {action}: the window is gone"]
+    if action == "close" and now:
+        lines = ["asked it to close, but it is still open (it may be asking about unsaved work):", _window_line(now)]
+    if reply.get("others"):
+        lines += ["other windows that matched (use the id if you meant one of them):",
+                  *map(_window_line, reply["others"])]
+    return _text("\n".join(lines)) + (_format_shots(reply) if look else [])
+
+
+def tool_open_app(args: dict) -> list[dict]:
+    _no_extra(args, ("app", "monitor", "new_window", "look_after", "look_delay"))
+    msg: dict = {"cmd": "open_app", "query": _str(args, "app"), "monitor": _monitor(args, required=False),
+                 "new": _bool(args, "new_window", False)}
+    look = _attach_look(msg, args)
+    reply = daemon_call(msg, timeout=DEFAULT_TIMEOUT + 10)
+    how = "was already running, now in front" if reply.get("was_running") else "started"
+    lines = [f"ok, {reply['app']} {how}"]
+    lines.append(_window_line(reply["window"]) if reply.get("window")
+                 else "its window has not appeared yet (slow start): check window_list before saying it is open"
+                      + (", and move it then" if msg["monitor"] else ""))
+    if reply.get("similar"):
+        lines.append("similar applications: " + ", ".join(reply["similar"]))
+    return _text("\n".join(lines)) + (_format_shots(reply) if look else [])
 
 
 def _validate_combo(combo: str) -> str:
@@ -332,7 +410,7 @@ def _validate_combo(combo: str) -> str:
 
 
 def _attach_look(msg: dict, args: dict) -> str | None:
-    look = _str(args, "look_after", required=False, choices=LOOK_MONITORS)
+    look = _monitor(args, "look_after", required=False, extra=LOOK_EXTRA)
     if look:
         msg["look_after"] = look
         delay = _num(args, "look_delay", required=False, default=0.15, minimum=0, maximum=5)
@@ -343,10 +421,10 @@ def _attach_look(msg: dict, args: dict) -> str | None:
 def tool_pointer(args: dict) -> list[dict]:
     _no_extra(args, ("action", "monitor", "x", "y", "amount", "look_after", "look_delay"))
     action = _str(args, "action", choices=POINTER_ACTIONS)
-    monitor = _str(args, "monitor", choices=MONITORS)
+    monitor = _monitor(args)
     x = _px(args, "x")
     y = _px(args, "y")
-    _check_point(monitor, x, y, need_look=True)
+    _check_point(monitor, x, y)
     msg: dict = {"cmd": "pointer", "action": action, "monitor": monitor, "x": x, "y": y}
     if action == "scroll":
         amount = _num(args, "amount", required=False, default=3, minimum=-50, maximum=50,
@@ -408,9 +486,9 @@ def tool_act(args: dict) -> list[dict]:
             action = _str(s, "action", choices=ACT_ACTIONS)
             step: dict = {"action": action}
             if action in POINTER_ACTIONS:
-                mon = _str(s, "monitor", choices=MONITORS)
+                mon = _monitor(s)
                 x, y = _px(s, "x"), _px(s, "y")
-                _check_point(mon, x, y, need_look=True)
+                _check_point(mon, x, y)
                 step.update({"monitor": mon, "x": x, "y": y})
                 if action == "scroll":
                     step["amount"] = _num(s, "amount", required=False, default=3, minimum=-50, maximum=50, integer=True)
@@ -447,255 +525,350 @@ def tool_confirm(args: dict) -> list[dict]:
     question = _str(args, "question").strip()
     timeout = _num(args, "timeout_seconds", required=False, default=30, minimum=5, maximum=300)
     reply = daemon_call({"cmd": "confirm", "text": question, "timeout": timeout},
-                        timeout=timeout + 5)
+                        timeout=timeout + 10)
     answer = reply.get("answer")
     if answer == "yes":
         return _text("yes - the user confirmed")
     if answer == "no":
-        return _text("no - the user declined; do not do it")
+        said = reply.get("said")
+        return _text("no - the user declined; do not do it" if not said else
+                     f"no - do not do it as asked. The user answered: \"{said}\". If that asks for something "
+                     "else (first a backup, a change), do that and then confirm again")
     if answer == "timeout":
         return _text("timeout - no answer; treat it as no and do not do it")
     raise ToolError(f"unexpected answer from the daemon: {answer!r}")
 
 
-_MONITOR_PROP = {"type": "string", "enum": list(MONITORS)}
+def tool_list() -> list[dict]:
+    """The tools, with the monitors this user has."""
+    try:
+        names = list(monitors(refresh=True))
+    except ToolError:
+        names = []  # the daemon is down: calls will say so
+    monitor = {"type": "string", **({"enum": names} if names else {})}
+    look = {"type": "string", **({"enum": [*LOOK_EXTRA, *names]} if names else {})}
+    after = {
+        "look_after": {**look, "description": "Take a screenshot of this monitor afterwards and return it."},
+        "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5,
+                       "description": "Seconds to wait before that screenshot."},
+    }
+    browser = {"type": "string", "description": "Only if the user names one: firefox, chrome, chromium, brave, "
+                                                "vivaldi or edge. Default: their usual browser."}
+    return _tools(monitor, look, after, browser)
 
-TOOLS: list[dict] = [
-    {
-        "name": "screen_look",
-        "description": (
-            "Take a screenshot to see what the user sees. Use it whenever the request refers to "
-            "something on screen ('this', 'here', 'what is that', 'click ...'), and before and "
-            "after every pointer action. 'cursor' (default) = the monitor with the mouse; "
-            "'both' = left and right. The TV is ignored. Returns the image(s), their size and "
-            "the mouse position; all coordinates for the other tools are pixels of these images."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"monitor": {"type": "string", "enum": list(LOOK_MONITORS),
-                                       "default": "cursor"}},
-            "additionalProperties": False,
+
+def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: dict) -> list[dict]:
+    return [
+        {
+            "name": "screen_look",
+            "description": (
+                "Take a screenshot to see what the user sees. Use it whenever the request refers to "
+                "something on screen ('this', 'here', 'what is that', 'click ...'), and before and "
+                "after every pointer action. 'cursor' (default) = the monitor with the mouse; "
+                "'all' = every one. Returns the image(s), their size and "
+                "the mouse position; all coordinates for the other tools are pixels of these images."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"monitor": {**_look_prop, "default": "cursor"}},
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Look at the screen", "readOnlyHint": True},
         },
-        "annotations": {"title": "Look at the screen", "readOnlyHint": True},
-    },
-    {
-        "name": "screen_show",
-        "description": (
-            "Draw on the user's screen so they don't have to open the chat: a short answer as a "
-            "text bubble and/or circles, boxes, arrows or highlights pointing at where to look "
-            "or click. Keep bubble text short (a sentence or a few lines). Mark coordinates are "
-            "pixels of the latest screen_look image of that monitor. The bubble goes on the "
-            "mouse's monitor at bottom-center unless monitor/x/y are given. Replaces what is "
-            "shown unless add=true; seconds=0 keeps it until screen_clear."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "text": {"type": "string", "description": "Short text for a bubble."},
-                "marks": {
-                    "type": "array",
-                    "description": ("circle: x,y[,r]; box/highlight: x,y (top-left),w,h; "
-                                    "arrow: x1,y1 -> x2,y2 (tip). Optional label, color."),
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "type": {"type": "string", "enum": list(MARK_TYPES)},
-                            "monitor": _MONITOR_PROP,
-                            "x": {"type": "number"}, "y": {"type": "number"},
-                            "r": {"type": "number"},
-                            "w": {"type": "number"}, "h": {"type": "number"},
-                            "x1": {"type": "number"}, "y1": {"type": "number"},
-                            "x2": {"type": "number"}, "y2": {"type": "number"},
-                            "label": {"type": "string"},
-                            "color": {"type": "string", "description": "e.g. 'red' or '#ff8800'"},
+        {
+            "name": "screen_show",
+            "description": (
+                "Draw on the user's screen so they don't have to open the chat: a short answer as a "
+                "text bubble and/or circles, boxes, arrows, highlights or a free SVG drawing, pointing at where to look "
+                "or click. Keep bubble text short (a sentence or a few lines). Mark coordinates are "
+                "pixels of the latest screen_look image of that monitor. The bubble goes on the "
+                "mouse's monitor at bottom-center unless monitor/x/y are given. Replaces what is "
+                "shown unless add=true; seconds=0 keeps it until screen_clear."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "Short text for a bubble."},
+                    "marks": {
+                        "type": "array",
+                        "description": ("circle: x,y[,r]; box/highlight: x,y (top-left),w,h; "
+                                        "arrow: x1,y1 -> x2,y2 (tip). Optional label, color. svg: anything "
+                                    "else (a sketch, a diagram, a face): markup in 'svg', drawn over the "
+                                    "whole monitor in screenshot pixels, or into x,y,w,h."),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "type": {"type": "string", "enum": list(MARK_TYPES)},
+                                "monitor": _monitor_prop,
+                                "x": {"type": "number"}, "y": {"type": "number"},
+                                "r": {"type": "number"},
+                                "w": {"type": "number"}, "h": {"type": "number"},
+                                "x1": {"type": "number"}, "y1": {"type": "number"},
+                                "x2": {"type": "number"}, "y2": {"type": "number"},
+                                "label": {"type": "string"},
+                                "svg": {"type": "string", "description": (
+                                    "SVG elements, <svg> wrapper optional: paths, shapes, text, gradients; no "
+                                    "CSS, filters or scripts. Thick bright strokes read best.")},
+                                "color": {"type": "string", "description": "a colour name or '#ff8800'"},
+                            },
+                            "required": ["type", "monitor"],
+                            "additionalProperties": False,
                         },
-                        "required": ["type", "monitor"],
-                        "additionalProperties": False,
                     },
+                    "monitor": {**_monitor_prop, "description": "Monitor for the text bubble."},
+                    "x": {"type": "number", "description": "Optional bubble anchor (needs y, monitor)."},
+                    "y": {"type": "number"},
+                    "seconds": {"type": "number", "default": 10, "minimum": 0,
+                                "description": "How long to show; 0 = until screen_clear."},
+                    "add": {"type": "boolean", "default": False,
+                            "description": "true = keep what is already shown."},
                 },
-                "monitor": {**_MONITOR_PROP, "description": "Monitor for the text bubble."},
-                "x": {"type": "number", "description": "Optional bubble anchor (needs y, monitor)."},
-                "y": {"type": "number"},
-                "seconds": {"type": "number", "default": 10, "minimum": 0,
-                            "description": "How long to show; 0 = until screen_clear."},
-                "add": {"type": "boolean", "default": False,
-                        "description": "true = keep what is already shown."},
+                "additionalProperties": False,
             },
-            "additionalProperties": False,
+            "annotations": {"title": "Show on screen", "readOnlyHint": False,
+                            "destructiveHint": False},
         },
-        "annotations": {"title": "Show on screen", "readOnlyHint": False,
-                        "destructiveHint": False},
-    },
-    {
-        "name": "screen_clear",
-        "description": "Remove everything screen_show has drawn on the screen.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-        "annotations": {"title": "Clear the screen overlay", "destructiveHint": False},
-    },
-    {
-        "name": "open_url",
-        "description": (
-            "Open a URL directly in a new tab of the user's running Firefox (~15 ms). ALWAYS "
-            "prefer this over ctrl+t/type_text/enter or any embedded browser when opening a web page."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"url": {"type": "string", "description": "Full http(s):// URL to open."}},
-            "required": ["url"],
-            "additionalProperties": False,
+        {
+            "name": "screen_clear",
+            "description": "Remove everything screen_show has drawn on the screen.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "annotations": {"title": "Clear the screen overlay", "destructiveHint": False},
         },
-        "annotations": {"title": "Open URL in Firefox", "destructiveHint": False},
-    },
-    {
-        "name": "act",
-        "description": (
-            "Run multiple desktop steps in ONE tool call (saves round-trips!): click/double_click/"
-            "right_click/move/scroll, type (with optional press_enter), keys (hotkey combo), "
-            "open_url, wait. Optionally set look_after ('cursor'|'left'|'right'|'both') to get a "
-            "fresh screenshot right back in the same result. Before anything irreversible call confirm first."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "steps": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "action": {"type": "string", "enum": list(ACT_ACTIONS)},
-                            "monitor": _MONITOR_PROP,
-                            "x": {"type": "number"}, "y": {"type": "number"},
-                            "amount": {"type": "integer"},
-                            "text": {"type": "string"},
-                            "press_enter": {"type": "boolean"},
-                            "combo": {"type": "string"},
-                            "url": {"type": "string"},
-                            "seconds": {"type": "number"},
+        {
+            "name": "open_url",
+            "description": (
+                "Open a URL directly in a new tab of the user's browser and bring it to the front. ALWAYS "
+                "prefer this over ctrl+t/type_text/enter or any embedded browser. Only for an address you "
+                "know from the user, find_page or a search: NEVER guess one."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"url": {"type": "string", "description": "Full http(s):// URL to open."},
+                               "browser": _browser_prop, **_after},
+                "required": ["url"],
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Open a page", "destructiveHint": False},
+        },
+        {
+            "name": "find_page",
+            "description": (
+                "Find one of the user's own pages by name ('Home Assistant', 'poczta', 'the forum I read "
+                "yesterday') in their saved addresses, bookmarks and browsing history. Use it FIRST whenever "
+                "they name a page or service without an address. open=true opens the best match at once when it "
+                "clearly wins, else it returns candidates for open_url."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "The name in a few words, as its title would say it."},
+                    "open": {"type": "boolean", "default": False},
+                    "limit": {"type": "integer", "default": 5, "minimum": 1, "maximum": 20},
+                    "browser": _browser_prop,
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Find the user's page", "destructiveHint": False},
+        },
+        {
+            "name": "window_list",
+            "description": "The open windows, topmost first: application, title, monitor, position, state, id.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "annotations": {"title": "List windows", "readOnlyHint": True},
+        },
+        {
+            "name": "window",
+            "description": (
+                "Do something with an open window: focus (bring to the front), move (to a monitor), maximize, "
+                "restore, minimize, fullscreen, left_half, right_half, close. A monitor can be given with any of "
+                "them. The window also comes to the front, and its state afterwards is returned. No need to call "
+                "window_list or take a screenshot first. Never drag windows with the mouse or script KWin yourself."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": {"type": "string", "description": (
+                        "Application name, words of the title, an id from window_list, or 'active'.")},
+                    "action": {"type": "string", "enum": list(WINDOW_ACTIONS), "default": "focus"},
+                    "monitor": _monitor_prop,
+                    **_after,
+                },
+                "required": ["window"],
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Control a window", "destructiveHint": False},
+        },
+        {
+            "name": "open_app",
+            "description": (
+                "Show an installed application by name ('Steam', 'kalkulator', 'przeglądarka'): brings its window "
+                "to the front if it runs, else starts it and waits for the window; with monitor, puts it there. "
+                "Use it instead of the application menu or a shell command."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "app": {"type": "string"},
+                    "monitor": _monitor_prop,
+                    "new_window": {"type": "boolean", "default": False,
+                                   "description": "true = start another one even if it already runs."},
+                    **_after,
+                },
+                "required": ["app"],
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Open an application", "destructiveHint": False},
+        },
+        {
+            "name": "act",
+            "description": (
+                "Run multiple desktop steps in ONE tool call (saves round-trips!): click/double_click/"
+                "right_click/move/scroll, type (with optional press_enter), keys (hotkey combo), "
+                "open_url, wait. Optionally set look_after (a monitor) to get a "
+                "fresh screenshot right back in the same result. Before anything irreversible call confirm first."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "action": {"type": "string", "enum": list(ACT_ACTIONS)},
+                                "monitor": _monitor_prop,
+                                "x": {"type": "number"}, "y": {"type": "number"},
+                                "amount": {"type": "integer"},
+                                "text": {"type": "string"},
+                                "press_enter": {"type": "boolean"},
+                                "combo": {"type": "string"},
+                                "url": {"type": "string"},
+                                "seconds": {"type": "number"},
+                            },
+                            "required": ["action"],
+                            "additionalProperties": False,
                         },
-                        "required": ["action"],
-                        "additionalProperties": False,
                     },
+                    **_after,
                 },
-                "look_after": {"type": "string", "enum": list(LOOK_MONITORS),
-                               "description": "Take a screenshot after the last step and return it."},
-                "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5,
-                               "description": "Seconds to wait before look_after screenshot."},
+                "required": ["steps"],
+                "additionalProperties": False,
             },
-            "required": ["steps"],
-            "additionalProperties": False,
+            "annotations": {"title": "Batch desktop actions", "destructiveHint": True},
         },
-        "annotations": {"title": "Batch desktop actions", "destructiveHint": True},
-    },
-    {
-        "name": "speak",
-        "description": (
-            "Say a short sentence aloud right now, e.g. 'Pracuję nad tym, za chwilę wrócę.' "
-            "before delegating longer work. Set final=true when speaking your final answer early "
-            "(e.g. alongside t3_thread_organize) so the daemon won't read it a second time."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "text": {"type": "string"},
-                "wait": {"type": "boolean", "default": False,
-                         "description": "true = return only after the speech has finished."},
-                "final": {"type": "boolean", "default": False,
-                          "description": "true = this IS the final spoken answer for this turn."},
+        {
+            "name": "speak",
+            "description": (
+                "Say a short sentence aloud right now, e.g. 'Pracuję nad tym, za chwilę wrócę.' "
+                "before delegating longer work. Set final=true when speaking your final answer early "
+                "(e.g. alongside t3_thread_organize) so the daemon won't read it a second time."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "wait": {"type": "boolean", "default": False,
+                             "description": "true = return only after the speech has finished."},
+                    "final": {"type": "boolean", "default": False,
+                              "description": "true = this IS the final spoken answer for this turn."},
+                },
+                "required": ["text"],
+                "additionalProperties": False,
             },
-            "required": ["text"],
-            "additionalProperties": False,
+            "annotations": {"title": "Speak", "destructiveHint": False},
         },
-        "annotations": {"title": "Speak", "destructiveHint": False},
-    },
-    {
-        "name": "pointer",
-        "description": (
-            "Move, click or scroll the mouse in any app at screenshot coordinates. Pass look_after "
-            "(e.g. 'left') if you want a screenshot right after in the same call instead of a separate "
-            "screen_look. Before anything irreversible, call confirm first. scroll: amount > 0 down, < 0 up."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": list(POINTER_ACTIONS)},
-                "monitor": _MONITOR_PROP,
-                "x": {"type": "number", "description": "Pixel x in that monitor's screenshot."},
-                "y": {"type": "number", "description": "Pixel y in that monitor's screenshot."},
-                "amount": {"type": "integer", "default": 3,
-                           "description": "scroll only: notches, > 0 down, < 0 up."},
-                "look_after": {"type": "string", "enum": list(LOOK_MONITORS)},
-                "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5},
+        {
+            "name": "pointer",
+            "description": (
+                "Move, click or scroll the mouse in any app at screenshot coordinates. Pass look_after "
+                "(a monitor) if you want a screenshot right after in the same call instead of a separate "
+                "screen_look. Before anything irreversible, call confirm first. scroll: amount > 0 down, < 0 up."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": list(POINTER_ACTIONS)},
+                    "monitor": _monitor_prop,
+                    "x": {"type": "number", "description": "Pixel x in that monitor's screenshot."},
+                    "y": {"type": "number", "description": "Pixel y in that monitor's screenshot."},
+                    "amount": {"type": "integer", "default": 3,
+                               "description": "scroll only: notches, > 0 down, < 0 up."},
+                    **_after,
+                },
+                "required": ["action", "monitor", "x", "y"],
+                "additionalProperties": False,
             },
-            "required": ["action", "monitor", "x", "y"],
-            "additionalProperties": False,
+            "annotations": {"title": "Mouse", "destructiveHint": True},
         },
-        "annotations": {"title": "Mouse", "destructiveHint": True},
-    },
-    {
-        "name": "type_text",
-        "description": (
-            "Type text into the focused field of the focused app. Optional press_enter=true presses "
-            "Enter right after (call confirm first if it sends); optional look_after returns a screenshot."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "text": {"type": "string"},
-                "press_enter": {"type": "boolean", "default": False},
-                "look_after": {"type": "string", "enum": list(LOOK_MONITORS)},
-                "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5},
+        {
+            "name": "type_text",
+            "description": (
+                "Type text into the focused field of the focused app. Optional press_enter=true presses "
+                "Enter right after (call confirm first if it sends); optional look_after returns a screenshot."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "press_enter": {"type": "boolean", "default": False},
+                    **_after,
+                },
+                "required": ["text"],
+                "additionalProperties": False,
             },
-            "required": ["text"],
-            "additionalProperties": False,
+            "annotations": {"title": "Type text", "destructiveHint": True},
         },
-        "annotations": {"title": "Type text", "destructiveHint": True},
-    },
-    {
-        "name": "press_keys",
-        "description": (
-            "Press one key or key combination in the focused app, e.g. 'enter', 'ctrl+l', "
-            "'ctrl+t', 'alt+tab', 'esc', 'ctrl+shift+t', 'pagedown', 'f5'. Optional look_after "
-            "returns a screenshot right after."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "combo": {"type": "string"},
-                "look_after": {"type": "string", "enum": list(LOOK_MONITORS)},
-                "look_delay": {"type": "number", "default": 0.15, "minimum": 0, "maximum": 5},
+        {
+            "name": "press_keys",
+            "description": (
+                "Press one key or key combination in the focused app, e.g. 'enter', 'ctrl+l', "
+                "'ctrl+t', 'alt+tab', 'esc', 'ctrl+shift+t', 'pagedown', 'f5'. Optional look_after "
+                "returns a screenshot right after."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "combo": {"type": "string"},
+                    **_after,
+                },
+                "required": ["combo"],
+                "additionalProperties": False,
             },
-            "required": ["combo"],
-            "additionalProperties": False,
+            "annotations": {"title": "Press keys", "destructiveHint": True},
         },
-        "annotations": {"title": "Press keys", "destructiveHint": True},
-    },
-    {
-        "name": "confirm",
-        "description": (
-            "Ask the user a yes/no question, shown on screen and spoken; they answer by "
-            "clicking or by voice. MUST be used before anything irreversible: sending a "
-            "message or email, posting, buying, deleting, submitting a form. Returns yes, no "
-            "or timeout (treat timeout as no). Phrase the question in Polish."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "question": {"type": "string"},
-                "timeout_seconds": {"type": "number", "default": 30, "minimum": 5,
-                                    "maximum": 300},
+        {
+            "name": "confirm",
+            "description": (
+                "Ask the user a yes/no question, shown on screen and spoken; they answer by "
+                "clicking or by voice. MUST be used before anything irreversible: sending a "
+                "message or email, posting, buying, deleting, submitting a form. Returns yes, no "
+                "or timeout (treat timeout as no). Phrase the question in the user's language."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string"},
+                    "timeout_seconds": {"type": "number", "default": 30, "minimum": 5,
+                                        "maximum": 300},
+                },
+                "required": ["question"],
+                "additionalProperties": False,
             },
-            "required": ["question"],
-            "additionalProperties": False,
+            "annotations": {"title": "Ask for confirmation", "readOnlyHint": True},
         },
-        "annotations": {"title": "Ask for confirmation", "readOnlyHint": True},
-    },
-]
+    ]
+
 
 HANDLERS = {
     "screen_look": tool_screen_look,
     "screen_show": tool_screen_show,
     "screen_clear": tool_screen_clear,
     "open_url": tool_open_url,
+    "find_page": tool_find_page,
+    "window_list": tool_window_list,
+    "window": tool_window,
+    "open_app": tool_open_app,
     "act": tool_act,
     "speak": tool_speak,
     "pointer": tool_pointer,
@@ -756,7 +929,7 @@ def dispatch(method: str, params: dict):
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": TOOLS}
+        return {"tools": tool_list()}
     if method == "tools/call":
         return call_tool(params)
     raise RpcError(-32601, f"Method not found: {method}")

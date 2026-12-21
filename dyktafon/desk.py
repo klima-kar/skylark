@@ -1,20 +1,19 @@
 """The assistant's eyes and hands on the desktop (KDE Plasma, Wayland).
 
-- eyes: screenshots of a monitor (Spectacle, no dialogs), the cursor position (a KWin script
-  that calls back over D-Bus: ~3 ms);
+- eyes: screenshots of a monitor (KWin's ScreenShot2, else Spectacle), the cursor position;
 - pen: the drawing overlay (overlay.py, a separate layer-shell process);
-- hands: an absolute pointer and a keyboard on /dev/uinput;
+- hands: an absolute pointer and a keyboard on /dev/uinput, windows and applications
+  (windows.py), pages in the user's browser (browser.py);
 - confirmation: a question shown, spoken and answered with a notification button or by voice.
 
-Coordinates in the API are pixels of the latest screenshot of a monitor ("left"/"right"),
-as the agent sees them. Only the monitors in ``desk_screens`` exist here (the TV is ignored).
+Coordinates in the API are pixels of the latest screenshot of a monitor ("left"/"right", ...),
+as the agent sees them. Only the monitors in ``desk_screens`` exist here (empty = all).
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -24,16 +23,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from evdev import AbsInfo, UInput, ecodes as e
-from PyQt6.QtCore import QObject, pyqtClassInfo, pyqtSlot
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusUnixFileDescriptor
 from PyQt6.QtGui import QGuiApplication
 
-from .config import RUNTIME_DIR, STATE_DIR
+from . import browser
+from .config import RUNTIME_DIR, Config
+from .kwin import KWin, KWinError
+from .match import words
+from .windows import ACTIONS as WINDOW_ACTIONS, Windows, find_apps
 
 log = logging.getLogger("dyktafon.desk")
 
-DBUS_SERVICE = "pl.karpiq.Dyktafon"
-DBUS_IFACE = "pl.karpiq.Dyktafon"
 SHOT_WIDTH = 1568  # WHY: the long edge models see without downscaling; text stays readable
 # QImage::Format -> (Pillow mode, raw decoder mode)
 _KWIN_FORMATS = {
@@ -45,15 +45,10 @@ _KWIN_FORMATS = {
     17: ("RGBA", "RGBA"), # Format_RGBA8888
     18: ("RGBA", "RGBA"), # Format_RGBA8888_Premultiplied
 }
-KWIN_SCRIPT = f"""
-var p = workspace.cursorPos;
-callDBus("{DBUS_SERVICE}", "/", "{DBUS_IFACE}", "Cursor", p.x, p.y);
-"""
-
 
 @dataclass
 class Monitor:
-    alias: str  # "left" / "right"
+    alias: str  # "left", "right"; see _aliases
     name: str  # "DP-2"
     x: int
     y: int
@@ -72,19 +67,6 @@ class DeskError(Exception):
     pass
 
 
-@pyqtClassInfo("D-Bus Interface", DBUS_IFACE)
-class _CursorSink(QObject):
-    def __init__(self) -> None:
-        super().__init__()
-        self.pos: tuple[int, int] | None = None
-        self.event = threading.Event()
-
-    @pyqtSlot(int, int)
-    def Cursor(self, x: int, y: int) -> None:  # noqa: N802 - D-Bus method name
-        self.pos = (x, y)
-        self.event.set()
-
-
 KEY_NAMES = {
     "ctrl": e.KEY_LEFTCTRL, "control": e.KEY_LEFTCTRL, "alt": e.KEY_LEFTALT, "altgr": e.KEY_RIGHTALT,
     "shift": e.KEY_LEFTSHIFT, "super": e.KEY_LEFTMETA, "meta": e.KEY_LEFTMETA, "win": e.KEY_LEFTMETA,
@@ -97,8 +79,43 @@ KEY_NAMES = {
     "[": e.KEY_LEFTBRACE, "]": e.KEY_RIGHTBRACE, "\\": e.KEY_BACKSLASH, "`": e.KEY_GRAVE,
     "printscreen": e.KEY_SYSRQ, "menu": e.KEY_COMPOSE,
 }
-YES = ("tak", "jasne", "ok", "okej", "dobra", "zgoda", "potwierdzam", "wyślij", "rób", "yes")
-NO = ("nie", "stop", "anuluj", "czekaj", "wstrzymaj", "no")
+YES = {"tak", "jasne", "ok", "okej", "okay", "dobra", "dobrze", "zgoda", "potwierdzam", "yes", "yeah", "sure", "confirm"}
+DO_IT = {"rób", "zrób", "wyślij", "dawaj", "go", "do", "send"}  # a yes only on their own or with "to", "it"...
+NO = {"nie", "stop", "anuluj", "czekaj", "poczekaj", "wstrzymaj", "zostaw", "don", "cancel", "wait"}
+BUT = {"ale", "tylko", "najpierw", "zaraz", "później", "potem", "jeszcze", "but", "first", "only", "later"}
+FILLERS = {"no", "a", "to", "eee", "hmm", "well", "oh"}
+
+
+def yes_or_no(text: str, language: str = "pl") -> str | None:
+    """What a spoken answer means. "No" is a plain no except in Polish, where it is a filler
+    ("no tak"). A yes with a condition ("tak, ale najpierw…") counts as no: safer to ask again."""
+    said = "".join(ch if ch.isalnum() else " " for ch in text.lower()).split()
+    if language != "pl" and "no" in said:
+        return "no"
+    while said and said[0] in FILLERS:
+        said.pop(0)
+    if not said:
+        return None
+    if said[0] in NO:
+        return "no"
+    if said[0] in YES:
+        return "no" if (NO | BUT) & set(said) else "yes"
+    if said[0] in DO_IT and set(said[1:]) <= {"to", "tak", "teraz", "już", "it", "ahead", "now"}:
+        return "yes"
+    return None
+
+
+def _aliases(mons: list["Monitor"]) -> dict[str, "Monitor"]:
+    """Spoken names by position: left/right, left/middle/right, top/bottom, else screen1, screen2..."""
+    across = sorted(mons, key=lambda m: (m.x, m.y))
+    down = sorted(mons, key=lambda m: (m.y, m.x))
+    names = {1: ["main"], 2: ["left", "right"], 3: ["left", "middle", "right"]}.get(len(mons))
+    if len(mons) == 2 and down[0].y + down[0].h <= down[1].y:
+        names, across = ["top", "bottom"], down
+    names = names or [f"screen{i + 1}" for i in range(len(mons))]
+    for name, m in zip(names, across):
+        m.alias = name
+    return dict(zip(names, across))
 
 
 def key_code(name: str) -> int:
@@ -116,9 +133,9 @@ def key_code(name: str) -> int:
 
 
 class Desk:
-    def __init__(self, screens: list[str], say=None, overlay_factory=None) -> None:
+    def __init__(self, cfg: Config, say=None, overlay_factory=None) -> None:
         """``say(text, wait)`` speaks; ``overlay_factory()`` returns an overlay client. Main thread."""
-        self.screen_names = screens
+        self.cfg = cfg
         self.say = say or (lambda text, wait=False: None)
         self._overlay_factory = overlay_factory
         self._overlay = None
@@ -130,16 +147,11 @@ class Desk:
         if app is not None:
             for sig in (app.screenAdded, app.screenRemoved, app.primaryScreenChanged):
                 sig.connect(lambda *_: self._read_screens())
-        self._sink = _CursorSink()
-        bus = QDBusConnection.sessionBus()
-        self._dbus_ok = bus.registerService(DBUS_SERVICE) and bus.registerObject(
-            "/", self._sink, QDBusConnection.RegisterOption.ExportAllSlots)
-        if not self._dbus_ok:
-            log.warning("D-Bus %s not registered: no cursor position", DBUS_SERVICE)
-        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-        self._script = RUNTIME_DIR / "cursor.js"
-        self._script.write_text(KWIN_SCRIPT)
-        self._clock = threading.Lock()
+        self.kwin = KWin()
+        self.windows = Windows(self.kwin)
+        self.pages = browser.Pages()
+        if cfg.browser_history:
+            threading.Thread(target=self._warm_pages, daemon=True, name="pages").start()
         self._shot_lock = threading.Lock()
         self._ptr: UInput | None = None
         self._kbd: UInput | None = None
@@ -157,25 +169,25 @@ class Desk:
         except Exception as ex:  # noqa: BLE001
             log.warning("overlay pre-warm failed: %s", ex)
 
+    def _warm_pages(self) -> None:
+        try:
+            self.pages.all()
+        except Exception as ex:  # noqa: BLE001
+            log.warning("bookmarks and history: %s", ex)
+
     # ---- screens and coordinates ----------------------------------------------------------
 
     def _read_screens(self) -> None:
-        mons: dict[str, Monitor] = {}
-        boxes = []
+        mons, boxes = [], []
         app = QGuiApplication.instance()
         for s in (app.screens() if app else []):
             g = s.geometry()
             boxes.append((g.x(), g.y(), g.x() + g.width(), g.y() + g.height()))
-            if s.name() in self.screen_names:
-                mons[s.name()] = Monitor("", s.name(), g.x(), g.y(), g.width(), g.height())
-        ordered = sorted(mons.values(), key=lambda m: (m.x, m.y))
-        aliases = ["left", "right"] if len(ordered) == 2 else [f"screen{i + 1}" for i in range(len(ordered))]
-        if len(ordered) == 1:
-            aliases = ["left"]
-        self.monitors = {}
-        for m, a in zip(ordered, aliases):
-            m.alias = a
-            self.monitors[a] = m
+            mons.append(Monitor("", s.name(), g.x(), g.y(), g.width(), g.height()))
+        wanted = [m for m in mons if m.name in self.cfg.desk_screens]
+        if self.cfg.desk_screens and not wanted and mons:
+            log.warning("none of desk_screens %s is connected: using all", self.cfg.desk_screens)
+        self.monitors = _aliases(wanted or mons)
         if boxes:
             self.desktop = (min(b[0] for b in boxes), min(b[1] for b in boxes),
                             max(b[2] for b in boxes), max(b[3] for b in boxes))
@@ -186,7 +198,24 @@ class Desk:
         for m in self.monitors.values():
             if alias in (m.alias, m.name):
                 return m
+        if not alias:
+            return self.current_monitor()
         raise DeskError(f"nieznany monitor {alias!r}: dostępne {', '.join(self.monitors)}")
+
+    def current_monitor(self) -> Monitor:
+        """The monitor with the mouse, else the first one."""
+        pos = self.cursor_global()
+        hit = self.to_image(*pos) if pos else None
+        if hit:
+            return hit[0]
+        if not self.monitors:
+            raise DeskError("brak monitorów")
+        return next(iter(self.monitors.values()))
+
+    def monitor_list(self) -> dict:
+        return {"ok": True, "monitors": [
+            {"alias": a, "name": m.name, "width": round(m.w * m.scale), "height": round(m.h * m.scale)}
+            for a, m in self.monitors.items()]}
 
     def to_global(self, m: Monitor, x: float, y: float) -> tuple[float, float]:
         x = min(max(float(x), 0), m.w * m.scale - 1)
@@ -199,33 +228,18 @@ class Desk:
                 return m, round((gx - m.x) * m.scale), round((gy - m.y) * m.scale)
         return None
 
+    @staticmethod
+    def locked() -> bool:
+        msg = QDBusMessage.createMethodCall("org.freedesktop.ScreenSaver", "/ScreenSaver",
+                                            "org.freedesktop.ScreenSaver", "GetActive")
+        reply = QDBusConnection.sessionBus().call(msg, timeout=500).arguments()
+        return bool(reply and reply[0] is True)
+
     # ---- eyes -----------------------------------------------------------------------------
 
     def cursor_global(self) -> tuple[int, int] | None:
-        """The pointer in global logical coordinates, via a one-shot KWin script."""
-        if not self._dbus_ok:
-            return None
-        with self._clock:
-            self._sink.event.clear()
-            bus = QDBusConnection.sessionBus()
-            name = "dyktafon-cursor"
-            stale = QDBusMessage.createMethodCall("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript")
-            stale.setArguments([name])
-            bus.call(stale)  # a leftover from a crash would make loadScript fail
-            msg =QDBusMessage.createMethodCall("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript")
-            msg.setArguments([str(self._script), name])
-            r = bus.call(msg)
-            try:
-                sid = int(r.arguments()[0])
-            except (IndexError, TypeError, ValueError):
-                return None
-            run = QDBusMessage.createMethodCall("org.kde.KWin", f"/Scripting/Script{sid}", "org.kde.kwin.Script", "run")
-            bus.call(run)
-            got = self._sink.event.wait(1.0)
-            un = QDBusMessage.createMethodCall("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript")
-            un.setArguments([name])
-            bus.call(un)
-            return self._sink.pos if got else None
+        """The pointer in global logical coordinates."""
+        return self.kwin.cursor()
 
     def cursor(self) -> dict:
         pos = self.cursor_global()
@@ -233,7 +247,7 @@ class Desk:
             return {"ok": True, "monitor": None, "x": None, "y": None, "note": "pozycja kursora nieznana"}
         hit = self.to_image(*pos)
         if hit is None:
-            return {"ok": True, "monitor": None, "x": None, "y": None, "note": "kursor na pomijanym ekranie (TV)"}
+            return {"ok": True, "monitor": None, "x": None, "y": None, "note": "kursor na ekranie spoza desk_screens"}
         m, x, y = hit
         return {"ok": True, "monitor": m.alias, "x": x, "y": y}
 
@@ -314,8 +328,8 @@ class Desk:
         pos = self.cursor_global()
         hit = self.to_image(*pos) if pos else None
         if which in ("cursor", "", None):
-            targets = [hit[0]] if hit else [self.monitor("left")]
-        elif which == "both":
+            targets = [hit[0] if hit else self.current_monitor()]
+        elif which in ("both", "all"):
             targets = list(self.monitors.values())
         else:
             targets = [self.monitor(which)]
@@ -369,10 +383,11 @@ class Desk:
         out = []
         for it in items:
             it = dict(it)
-            mon = it.pop("monitor", None)
-            if not mon:  # WHY: a bubble with no monitor goes where the user is looking
-                mon = self.cursor().get("monitor") or "left"
-            m = self.monitor(mon)
+            m = self.monitor(it.pop("monitor", None))  # none given: where the user is looking
+            if it.get("type") == "svg":  # default: the whole monitor, drawn in screenshot pixels
+                box = {"x": 0, "y": 0, "w": m.w * m.scale, "h": m.h * m.scale}
+                it.update({key: it[key] if it.get(key) is not None else v for key, v in box.items()})
+                it["view"] = [it["w"], it["h"]]
             k = 1 / m.scale
             for ax, ay in (("x", "y"), ("x1", "y1"), ("x2", "y2")):
                 if it.get(ax) is not None and it.get(ay) is not None:
@@ -410,14 +425,47 @@ class Desk:
             time.sleep(0.1)
         raise DeskError("brak urządzeń uinput")
 
+    def _place(self, gx: float, gy: float, action: str) -> bool:
+        """Put the pointer at a point despite the user's hand on the mouse. A click waits (up to
+        2.5 s) until the mouse is still and lands exactly; scrolling is fine with the pointer nearby."""
+        ptr = self._need(lambda: self._ptr)
+        slack = 150 if action == "scroll" else 4
+        end = time.monotonic() + 2.5
+        while True:
+            if action != "scroll":
+                before = self.cursor_global()
+                while time.monotonic() < end:
+                    time.sleep(0.04)
+                    now = self.cursor_global()
+                    if before == now:
+                        break
+                    before = now
+            # WHY the nudge: the kernel drops an absolute position equal to the device's last one, but
+            # the user's own mouse may have moved the pointer away from it since.
+            ptr.write(e.EV_ABS, e.ABS_X, round(gx) + 1)
+            ptr.write(e.EV_ABS, e.ABS_Y, round(gy))
+            ptr.syn()
+            ptr.write(e.EV_ABS, e.ABS_X, round(gx))
+            ptr.syn()
+            time.sleep(0.03)
+            pos = self.cursor_global()
+            if pos is None or max(abs(pos[0] - gx), abs(pos[1] - gy)) <= slack:
+                return True
+            if time.monotonic() >= end:
+                return False
+
     def pointer(self, action: str, monitor: str | None, x=None, y=None, amount: int = 3) -> dict:
         ptr = self._need(lambda: self._ptr)
-        m = self.monitor(monitor or "left")
+        m = self.monitor(monitor)
         if x is None or y is None:
             raise DeskError("pointer: potrzebne x i y")
+        buttons = {"click": e.BTN_LEFT, "double_click": e.BTN_LEFT, "right_click": e.BTN_RIGHT,
+                   "middle_click": e.BTN_MIDDLE}
+        if action not in (*buttons, "move", "scroll"):
+            raise DeskError(f"nieznana akcja: {action}")
         gx, gy = self.to_global(m, x, y)
         with self._plock:
-            if action in ("click", "double_click", "right_click", "middle_click"):
+            if action in buttons:
                 # WHY: show where the click lands without blocking mouse movement on overlay IPC.
                 def _mark() -> None:
                     try:
@@ -425,33 +473,23 @@ class Desk:
                     except Exception:  # noqa: BLE001
                         pass
                 threading.Thread(target=_mark, daemon=True).start()
-            ptr.write(e.EV_ABS, e.ABS_X, round(gx))
-            ptr.write(e.EV_ABS, e.ABS_Y, round(gy))
-            ptr.syn()
-            time.sleep(0.03)
-            pos = self.cursor_global()
-            if pos and (abs(pos[0] - gx) > 4 or abs(pos[1] - gy) > 4):
-                return {"ok": False, "error": "użytkownik przejął mysz: przerwano"}
-            if action == "move":
-                return {"ok": True}
+            if not self._place(gx, gy, action):
+                return {"ok": False, "error": "użytkownik cały czas rusza myszą: nic nie kliknięto, spróbuj jeszcze raz"}
             if action == "scroll":
                 n = int(amount or 3)
                 for _ in range(abs(n)):
                     ptr.write(e.EV_REL, e.REL_WHEEL, -1 if n > 0 else 1)
                     ptr.syn()
                     time.sleep(0.01)
-                return {"ok": True}
-            btn = {"click": e.BTN_LEFT, "double_click": e.BTN_LEFT, "right_click": e.BTN_RIGHT,
-                   "middle_click": e.BTN_MIDDLE}.get(action)
-            if btn is None:
-                raise DeskError(f"nieznana akcja: {action}")
-            for _ in range(2 if action == "double_click" else 1):
-                ptr.write(e.EV_KEY, btn, 1)
-                ptr.syn()
-                time.sleep(0.015)
-                ptr.write(e.EV_KEY, btn, 0)
-                ptr.syn()
-                time.sleep(0.025)
+            elif action in buttons:
+                btn = buttons[action]
+                for _ in range(2 if action == "double_click" else 1):
+                    ptr.write(e.EV_KEY, btn, 1)
+                    ptr.syn()
+                    time.sleep(0.015)
+                    ptr.write(e.EV_KEY, btn, 0)
+                    ptr.syn()
+                    time.sleep(0.025)
             return {"ok": True}
 
     def combo(self, combo: str) -> dict:
@@ -470,16 +508,95 @@ class Desk:
                 time.sleep(0.008)
         return {"ok": True}
 
-    def open_url(self, url: str) -> dict:
-        """Open a URL directly in the user's running Firefox (or default browser), ~15 ms."""
+    # ---- pages, windows, applications -------------------------------------------------------
+
+    def _browser(self, name: str | None) -> browser.Browser | None:
+        try:
+            return browser.pick(name or self.cfg.browser)
+        except ValueError as ex:
+            raise DeskError(str(ex)) from ex
+
+    def open_url(self, url: str, name: str | None = None) -> dict:
+        """Open a URL in a new tab of the user's browser and bring the browser to the front."""
         u = url.strip()
-        if not u or not any(u.startswith(p) for p in ("http://", "https://", "file://", "about:")):
+        if not u.startswith(("http://", "https://", "file://", "about:")):
             raise DeskError(f"niepoprawny URL: {url!r}")
-        ff = shutil.which("firefox")
-        cmd = [ff, "--new-tab", u] if ff else ["xdg-open", u]
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        log.info("open_url: %s", u[:120])
-        return {"ok": True, "url": u, "browser": "firefox" if ff else "xdg-open"}
+        b = self._browser(name)
+        label = browser.open_url(u, b)
+        log.info("open_url (%s): %s", label, u[:120])
+        reply = {"ok": True, "url": u, "browser": label}
+        if b:
+            def front() -> None:
+                time.sleep(0.15)
+                try:
+                    self.windows.raise_app((*b.desktop_ids, b.name, *b.commands))
+                except KWinError as ex:
+                    log.info("browser to front: %s", ex)
+            threading.Thread(target=front, daemon=True, name="front").start()
+        if self.cfg.browser_history and u.startswith("http") and not self.pages.knows_host(u):
+            reply["note"] = ("The user has never visited this site. Fine if the address came from a search or the "
+                             "user; if you guessed it, look the real one up with find_page.")
+        return reply
+
+    def find_page(self, query: str, limit: int = 5, open_best: bool = False, name: str | None = None) -> dict:
+        """The user's own pages by name; with ``open_best`` opens the first one when it clearly wins."""
+        found = self.pages.find(query, self.cfg.places, self.cfg.browser_history, limit)
+        reply: dict = {"ok": True, "pages": found}
+        # WHY the same site is no rival: its other pages are the wrong section at worst, one click away.
+        site = lambda u: browser.urlsplit(u).hostname  # noqa: E731
+        rival = next((p for p in found[1:] if site(p["url"]) != site(found[0]["url"])), None)
+        if open_best and found and found[0]["score"] >= 0.85 and (
+                rival is None or found[0]["score"] - rival["score"] >= 0.1):
+            reply["opened"] = self.open_url(found[0]["url"], name)
+        return reply
+
+    def _window_info(self, w: dict) -> dict:
+        m = next((m for m in self.monitors.values() if m.name == w["screen"]), None)
+        out = {"id": w["id"], "app": w["app"], "title": w["title"][:120], "monitor": m.alias if m else w["screen"],
+               "state": [s for s in ("active", "minimized", "maximized", "fullscreen") if w[s]]}
+        if m:
+            out |= {"x": round((w["x"] - m.x) * m.scale), "y": round((w["y"] - m.y) * m.scale),
+                    "w": round(w["w"] * m.scale), "h": round(w["h"] * m.scale)}
+        return out
+
+    def window_list(self) -> dict:
+        return {"ok": True, "windows": [self._window_info(w) for w in self.windows.list()]}
+
+    def window(self, query: str, action: str = "focus", monitor: str | None = None) -> dict:
+        """Do ``action`` with the window that best answers ``query`` ("active" = the current one)."""
+        if action not in WINDOW_ACTIONS:
+            raise DeskError(f"nieznana akcja okna: {action}")
+        if action == "move" and not monitor:
+            raise DeskError("move: podaj monitor")
+        found = ([w for w in self.windows.list() if w["active"]] if query.strip().lower() == "active"
+                 else self.windows.find(query))
+        if not found:
+            titles = "; ".join(f"{w['app']}: {w['title'][:40]}" for w in self.windows.list()[:12])
+            raise DeskError(f"nie ma okna „{query}”. Otwarte: {titles or 'żadne'}")
+        after = self.windows.act(found[0]["id"], action, self.monitor(monitor).name if monitor else None)
+        log.info("window %s: %s (%s)", action, found[0]["app"], monitor or "-")
+        return {"ok": True, "window": self._window_info(after) if after else None,
+                "others": [self._window_info(w) for w in found[1:4]]}
+
+    def open_app(self, query: str, monitor: str | None = None, new: bool = False, wait: float = 8.0) -> dict:
+        """Show an application: its open window when it has one, else start it and wait for the window."""
+        screen = self.monitor(monitor).name if monitor else None
+        if words(query) in (["przegladarka"], ["browser"], ["web", "browser"]):
+            b = self._browser(None)
+            query = b.label if b else query
+        found = find_apps(query, self.cfg.language)
+        if not found:
+            raise DeskError(f"nie ma aplikacji „{query}”")
+        app = found[0][1]
+        names = (app.id, app.wm_class)
+        running = [] if new else self.windows.of_app(names)
+        w = running[0] if running else self.windows.launch(app, wait)
+        reply = {"ok": True, "app": app.name, "was_running": bool(running),
+                 "similar": [a.name for s, a in found[1:4] if found[0][0] - s < 0.15]}
+        if w is None:
+            return {**reply, "window": None}
+        after = self.windows.act(w["id"], "move" if screen else "focus", screen)
+        return {**reply, "window": self._window_info(after or w)}
 
     # ---- confirmation ---------------------------------------------------------------------
 
@@ -487,31 +604,29 @@ class Desk:
     def confirm_pending(self) -> bool:
         return self._confirm is not None
 
-    def answer(self, text: str) -> bool:
-        """A dictated answer to a pending confirmation. True if it was one (then don't type it)."""
+    def answer(self, text: str, free: bool = False) -> bool:
+        """A dictated answer to a pending confirmation. True if it was one (then don't type or send it).
+
+        ``free``: the user is talking to the assistant that asked, so anything else they say is an
+        answer too: a "no" with their words. Otherwise only a short yes or no counts."""
         c = self._confirm
-        if c is None:
+        if c is None or not text.strip():
             return False
-        words = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in text.lower()).split()
-        if not words:
+        verdict = yes_or_no(text, self.cfg.language)
+        if not free and (verdict is None or len(text.split()) > 4):
             return False
-        if words[0] in YES:
-            c["answer"] = "yes"
-        elif words[0] in NO:
-            c["answer"] = "no"
-        else:
-            return False
+        c["answer"], c["said"] = verdict or "no", text.strip()
         c["event"].set()
         return True
 
     def confirm(self, question: str, timeout: float = 30) -> dict:
         if self._confirm is not None:
             raise DeskError("już czekam na inne potwierdzenie")
-        c = {"event": threading.Event(), "answer": None, "nid": None}
+        c = {"event": threading.Event(), "answer": None, "nid": None, "said": None}
         self._confirm = c
         try:
             try:
-                self.draw([{"type": "text", "monitor": (self.cursor().get("monitor") or "left"),
+                self.draw([{"type": "text", "monitor": None,
                             "text": f"{question}\n\nTak / Nie: powiedz przyciskiem albo kliknij w powiadomieniu"}],
                           seconds=timeout)
             except Exception:  # noqa: BLE001
@@ -549,7 +664,7 @@ class Desk:
             except Exception:  # noqa: BLE001
                 pass
         log.info("confirm %r -> %s", question[:60], answer)
-        return {"ok": True, "answer": answer}
+        return {"ok": True, "answer": answer, "said": c["said"]}
 
     def close(self) -> None:
         for dev in (self._ptr, self._kbd):

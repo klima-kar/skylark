@@ -19,11 +19,22 @@ idle_unload_minutes = 30
 # Free VRAM left over after loading, in GB: below it the GPU is skipped (a game needs it)
 gpu_reserve_gb = 1.5
 
+# Whisper's models (Hugging Face cache layout; install.sh downloads them here)
+models_dir = "~/.cache/dyktafon/models"
+# The container image with faster-whisper for the GPU (README: Whisper na GPU); without it: the CPU
+image = "localhost/dyktafon-whisper"
+# A lock file other GPU jobs hold (flock) while they run: dictation then leaves the GPU. "" = none
+gpu_lock = ""
+
 # A hint for style and spelling
 prompt = "Dyktowany tekst z poprawną interpunkcją i polskimi znakami."
 # Names and terms Whisper should spell your way (added to the prompt)
-vocabulary = ["Claude Code", "Solaar", "GitHub", "gpu-tools", "VRAM", "DPI"]
-# faster-whisper hotwords (on your recordings they helped less than vocabulary)
+vocabulary = ["Claude Code", "GitHub", "T3 Code"]
+# The same two for commands to the assistant (Ctrl / Shift + button): short, without context, so words
+# Whisper keeps mishearing help the most here. The names in [places] are added by themselves.
+assistant_prompt = "Polecenie dla asystenta głosowego."
+assistant_vocabulary = ["otwórz", "przescrolluj", "przenieś okno", "kliknij", "zrzut ekranu", "Firefox", "Chrome", "Steam", "Home Assistant", "YouTube", "KDE", "Wayland", "CLI", "tak", "nie"]
+# faster-whisper hotwords (in our tests they helped less than vocabulary)
 hotwords = []
 
 beam_size = 1
@@ -39,8 +50,8 @@ keep_clips = 40
 # Ctrl + button: the dictation starts a thread in the T3 Code voice-assistant project instead of
 # being typed. A notification gives assistant_confirm_seconds to cancel (0 = send at once).
 assistant_enabled = true
-# T3 knows the project by this path: a symlink to ~/Code/dyktafon/asystent (one project, one repo)
-assistant_project = "~/Code/asystent"
+# The assistant's project in T3 Code; by default asystent/ in the dyktafon repo
+# assistant_project = "~/Code/dyktafon/asystent"
 assistant_provider = "claudeAgent"
 assistant_model = "claude-haiku-5-5"
 assistant_options = ["effort=low"]
@@ -50,9 +61,17 @@ assistant_new_key = "ctrl"
 assistant_continue_key = "shift"
 
 # The assistant sees the monitor under the cursor when you give it a command (and can look again,
-# draw on the screen, click and type). Only these monitors exist for it.
+# draw on the screen, click and type). Only the monitors in desk_screens exist for it; [] = all.
+# Their names: `kscreen-doctor -o`.
 screen_share = true
-desk_screens = ["DP-2", "DP-1"]
+desk_screens = []
+
+# The browser the assistant opens pages in: "auto" (the desktop's default), "firefox", "chrome",
+# "chromium", "brave", "vivaldi" or "edge"
+browser = "auto"
+# Let the assistant look pages up by name in the bookmarks and history of the installed browsers.
+# Only the few matches for its question reach the model. false = only [places] below.
+browser_history = true
 
 # Read the voice assistant's replies aloud (Piper, local CPU). Speed 1 = normal, 2 = twice as fast.
 tts_enabled = true
@@ -72,3 +91,7 @@ sound_volume = 0.25
 # Shorter presses are ignored (a tap); longer recordings stop by themselves
 min_record_seconds = 0.35
 max_record_seconds = 120
+
+# Your own names for pages: they win over bookmarks and history. This table stays last in the file.
+[places]
+# "Home Assistant" = "http://homeassistant.local:8123/"
