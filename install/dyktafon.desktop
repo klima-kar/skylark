@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dyktafon
+Comment=Przytrzymaj przycisk myszy, mów, puść - tekst wpisuje się w miejscu kursora
+Exec=dyktafon toggle
+Icon=audio-input-microphone
+Categories=Utility;Accessibility;
+Keywords=dictation;whisper;speech;dyktowanie;mowa;

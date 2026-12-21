@@ -1,0 +1,68 @@
+# Dyktafon: hold the mouse's DPI button, speak, let go; the text is typed at the cursor.
+# Changes take effect after "Przeładuj ustawienia" in the tray menu (or a restart).
+
+# Whisper's language: "pl", "en", ... or "auto"
+language = "pl"
+
+# Where Whisper runs: "auto" (GPU when free, else CPU), "gpu" or "cpu"
+mode = "auto"
+
+# Models: "large-v3" (best for Polish, ~1 s, ~5.4 GB VRAM), "large-v3-turbo" (fast, ~2.8 GB VRAM).
+# The GPU takes gpu_model when it fits in free VRAM, else gpu_fallback_model, else the CPU runs cpu_model.
+gpu_model = "large-v3"
+gpu_fallback_model = "large-v3-turbo"
+cpu_model = "large-v3-turbo"
+
+# Unload the model after this many minutes without dictation (frees VRAM / RAM)
+idle_unload_minutes = 30
+
+# Free VRAM left over after loading, in GB: below it the GPU is skipped (a game needs it)
+gpu_reserve_gb = 1.5
+
+# A hint for style and spelling
+prompt = "Dyktowany tekst z poprawną interpunkcją i polskimi znakami."
+# Names and terms Whisper should spell your way (added to the prompt)
+vocabulary = ["Claude Code", "Solaar", "GitHub", "gpu-tools", "VRAM", "DPI"]
+# faster-whisper hotwords (on your recordings they helped less than vocabulary)
+hotwords = []
+
+beam_size = 5
+
+# Type phrase by phrase while you speak: a pause of phrase_pause_ms ends a phrase.
+# "gpu" = only when Whisper runs on the GPU (on the CPU each pass takes ~4 s), "always", "never"
+stream = "gpu"
+phrase_pause_ms = 400
+
+# Keep the last recordings (WAV in ~/.local/state/dyktafon/clips) to tune models; 0 = none
+keep_clips = 40
+
+# Ctrl + button: the dictation starts a thread in the T3 Code voice-assistant project instead of
+# being typed. A notification gives assistant_confirm_seconds to cancel (0 = send at once).
+assistant_enabled = true
+# T3 knows the project by this path: a symlink to ~/Code/dyktafon/asystent (one project, one repo)
+assistant_project = "~/Code/asystent"
+assistant_provider = "claudeAgent"
+assistant_model = "claude-sonnet-5-5"
+assistant_confirm_seconds = 0
+# Modifiers held with the button: "ctrl", "shift" or "alt". New thread / continue the last one.
+assistant_new_key = "ctrl"
+assistant_continue_key = "shift"
+
+# Read the voice assistant's replies aloud (Piper, local CPU). Speed 1 = normal, 2 = twice as fast.
+tts_enabled = true
+tts_voice = "~/.local/share/dyktafon/tts/piper-voices/pl_PL-justyna_wg_glos-medium.onnx"
+tts_speed = 2.0
+# Loudness of spoken replies, 0.1–1 (a perceptual scale; 0.6 is moderate)
+tts_volume = 0.6
+
+# Typing: a space after each dictation (so the next one joins on), ms between keys
+trailing_space = true
+type_delay_ms = 2
+
+# A short sound when recording starts and stops
+sounds = true
+sound_volume = 0.25
+
+# Shorter presses are ignored (a tap); longer recordings stop by themselves
+min_record_seconds = 0.35
+max_record_seconds = 120

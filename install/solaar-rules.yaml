@@ -1,0 +1,10 @@
+%YAML 1.3
+---
+# Dyktafon: hold the MX Vertical's DPI button to dictate (~/Code/dyktafon)
+- Key: [DPI Switch, pressed]
+- Execute: [/home/user/.local/bin/dyktafon, press]
+...
+---
+- Key: [DPI Switch, released]
+- Execute: [/home/user/.local/bin/dyktafon, release]
+...
