@@ -68,11 +68,16 @@ assistant_enabled = true
 # T3 knows the project by this path: a symlink to ~/Code/dyktafon/asystent (one project, one repo)
 assistant_project = "~/Code/asystent"
 assistant_provider = "claudeAgent"
-assistant_model = "claude-sonnet-5-5"
+assistant_model = "claude-haiku-5-5"
 assistant_confirm_seconds = 0
 # Modifiers held with the button: "ctrl", "shift" or "alt". New thread / continue the last one.
 assistant_new_key = "ctrl"
 assistant_continue_key = "shift"
+
+# The assistant sees the monitor under the cursor when you give it a command (and can look again,
+# draw on the screen, click and type). Only these monitors exist for it.
+screen_share = true
+desk_screens = ["DP-2", "DP-1"]
 
 # Read the voice assistant's replies aloud (Piper, local CPU). Speed 1 = normal, 2 = twice as fast.
 tts_enabled = true
@@ -114,11 +119,13 @@ class Config:
     assistant_enabled: bool = True
     assistant_project: str = "~/Code/asystent"
     assistant_provider: str = "claudeAgent"
-    assistant_model: str = "claude-sonnet-5-5"
+    assistant_model: str = "claude-haiku-5-5"
     assistant_confirm_seconds: float = 0
     assistant_new_key: str = "ctrl"
     assistant_continue_key: str = "shift"
     t3_cli: str = "~/.local/bin/t3"
+    screen_share: bool = True
+    desk_screens: list[str] = field(default_factory=lambda: ["DP-2", "DP-1"])
     tts_enabled: bool = True
     tts_voice: str = "~/.local/share/dyktafon/tts/piper-voices/pl_PL-justyna_wg_glos-medium.onnx"
     tts_speed: float = 2.0

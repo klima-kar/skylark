@@ -53,7 +53,7 @@ wyraźnie dokładniejszy od turbo.
 
 Kiedy trzymasz Ctrl przy naciśnięciu przycisku (albo wciśniesz go, zanim cokolwiek się wpisze),
 tekst się nie wpisuje, tylko idzie jako nowy wątek do projektu T3 **Asystent głosowy**
-(`~/Code/asystent`, czyli dowiązanie do `asystent/` w tym repo; T3 zna projekt po tej ścieżce. Model `assistant_model`, domyślnie Sonnet):
+(`~/Code/asystent`, czyli dowiązanie do `asystent/` w tym repo; T3 zna projekt po tej ścieżce. Model `assistant_model`, domyślnie Haiku):
 
 - **Sygnały:** ikona nagrywa na turkusowo zamiast na czerwono, a dźwięk startu ma trzy nuty.
 - **Potwierdzenie:** po puszczeniu przycisku powiadomienie daje `assistant_confirm_seconds`
@@ -84,6 +84,41 @@ odpowiedzi pod ucho, mówi `asystent/CLAUDE.md`.
 - Ustawienia: `tts_enabled`, `tts_speed`, `tts_volume`, `tts_voice` (plik `.onnx` w `~/.local/share/dyktafon/tts/piper-voices`).
 - Głosy i venv Pipera leżą w `~/.local/share/dyktafon/tts/`. Próbowany był też Chatterbox na GPU
   (obraz `localhost/dyktafon-tts`, `docker/tts/Dockerfile`), ale na RX 9070 generuje wolniej niż czas rzeczywisty.
+
+### Oczy, rysowanie i ręce asystenta (na wzór Skydive)
+
+Asystent działa na **Haiku**, bo liczy się szybkość. Wszystko, co wymaga zastanowienia, oddaje
+subagentowi na Sonnecie, a trudne sprawy na Opusie. Wcześniej mówi Ci głosem coś w rodzaju
+„Pracuję nad tym, wrócę za chwilę”.
+
+- **Widzi ekran.** Gdy trzymasz przycisk z Ctrl albo Shift, dyktafon robi zrzut monitora pod
+  kursorem w trakcie mówienia, więc to nic nie kosztuje, i dołącza go do polecenia. Asystent
+  otwiera zrzut tylko wtedy, gdy polecenie dotyczy tego, co widać, i może zrobić świeży.
+  Widzi tylko lewy i prawy monitor (`desk_screens`), telewizor pomija.
+- **Pisze i rysuje po ekranie.** Pokazuje dymki z tekstem oraz kółka, ramki, strzałki i
+  podświetlenia w miejscach, o które pytasz. Rysunki są przezroczyste dla kliknięć i same znikają.
+- **Klika i pisze.** Mysz (urządzenie uinput z pozycjonowaniem bezwzględnym) i klawiatura
+  (tekst i skróty). Przed kliknięciem pokazuje fioletowy znacznik w miejscu kliknięcia. Gdy
+  ruszysz myszą, przerywa.
+- **Pyta o zgodę** przed wysłaniem wiadomości, zakupem, usunięciem czegoś i podobnymi
+  rzeczami: pytanie pojawia się na ekranie, słychać je i przychodzi powiadomienie z przyciskami.
+  Odpowiadasz kliknięciem albo mówiąc przyciskiem „tak” lub „nie”.
+- **Przeglądarka** to Twój Firefox. Na razie asystent obsługuje go jak każdą aplikację:
+  przez zrzuty ekranu, mysz i skróty klawiszowe.
+- Tray: **„👁 Asystent widzi ekran”** wyłącza zrzuty ekranu (`screen_share`). Zrzuty leżą w
+  `$XDG_RUNTIME_DIR/dyktafon/screen-*.jpg`, zostaje ostatnich 12, a znikają po wylogowaniu.
+  Zrzut, który asystent obejrzy, trafia do modelu jak każda wiadomość.
+
+Jak to jest zbudowane:
+- `dyktafon/desk.py` (w demonie): zrzuty (Spectacle: monitor pod kursorem 0,4 s, oba monitory
+  2 s), kursor (skrypt KWin, który odpowiada przez D-Bus `pl.karpiq.Dyktafon`, ok. 3 ms),
+  urządzenia uinput, przeliczanie współrzędnych, potwierdzenia;
+- `dyktafon/overlay.py`: osobny proces Qt z oknami layer-shell na monitorach, które rysuje;
+- `dyktafon/mcp_server.py`: serwer MCP z narzędziami `screen_look`, `screen_show`,
+  `screen_clear`, `speak`, `pointer`, `type_text`, `press_keys`, `confirm`. Każde z nich
+  przekazuje zapytanie do gniazda demona. W Claude Code jest zarejestrowany w zakresie
+  „local” dla tego repo (`install.sh`), bo T3 nie wczytuje `.mcp.json` projektu.
+- Te same polecenia działają przez gniazdo, np. `{"cmd":"screen","monitor":"cursor"}`.
 
 ## Ikona w trayu
 
@@ -145,6 +180,7 @@ oraz rzeczy pobrane albo generowane.
 | instrukcje asystenta w T3 | `asystent/CLAUDE.md` (+ `AGENTS.md` → to samo) |
 | Twoje ustawienia | `config.toml` |
 | integracja z systemem | `install/`: `dyktafon` (polecenie), `dyktafon.service`, `dyktafon.desktop`, `solaar-rules.yaml`, `requirements-*.txt` |
+| narzędzia asystenta | `dyktafon/desk.py`, `overlay.py`, `mcp_server.py`; uprawnienia w `asystent/.claude/settings.json` |
 | eksperyment: Chatterbox na GPU | `docker/tts/Dockerfile` (obraz `localhost/dyktafon-tts`; nieużywany, za wolny na RX 9070) |
 
 **Dowiązania do repo** (zakłada je `install.sh`)
@@ -170,6 +206,8 @@ oraz rzeczy pobrane albo generowane.
 | log demona | `journalctl --user -u dyktafon` |
 | ustawienia myszy | `~/.config/solaar/config.yaml` (Solaar: DPI 800, przycisk DPI „Przekierowany”; ustawia `install.sh`) |
 | projekt i wątki w T3 | `~/.t3/userdata/` (projekt „Asystent głosowy”) |
+| rejestracja serwera MCP | `~/.claude.json` → `projects["/home/user/Code/dyktafon"].mcpServers.dyktafon` (`install.sh`) |
+| zrzuty ekranu dla asystenta | `$XDG_RUNTIME_DIR/dyktafon/screen-*.jpg` (ostatnie 12) |
 
 ## Wymagania i ograniczenia
 

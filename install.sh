@@ -101,6 +101,17 @@ else
     warn "MX Vertical niewidoczna dla Solaara: ustaw później (README)"
 fi
 
+say "Narzędzia asystenta (MCP: ekran, nakładka, mysz, klawiatura)"
+# WHY local scope: T3 doesn't load a project's .mcp.json (it waits for an interactive approval);
+# local scope is keyed by this git repo and needs none.
+if command -v claude >/dev/null; then
+    (cd "$REPO" && claude mcp get dyktafon >/dev/null 2>&1 \
+        || claude mcp add -s local dyktafon -- /usr/bin/python3 -I "$REPO/dyktafon/mcp_server.py" >/dev/null)
+    echo "   dyktafon -> $REPO/dyktafon/mcp_server.py"
+else
+    warn "brak claude CLI: dodaj serwer MCP ręcznie (README)"
+fi
+
 say "Usługa"
 systemctl --user daemon-reload
 systemctl --user enable dyktafon.service >/dev/null 2>&1

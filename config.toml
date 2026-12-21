@@ -42,11 +42,16 @@ assistant_enabled = true
 # T3 knows the project by this path: a symlink to ~/Code/dyktafon/asystent (one project, one repo)
 assistant_project = "~/Code/asystent"
 assistant_provider = "claudeAgent"
-assistant_model = "claude-sonnet-5-5"
+assistant_model = "claude-haiku-5-5"
 assistant_confirm_seconds = 0
 # Modifiers held with the button: "ctrl", "shift" or "alt". New thread / continue the last one.
 assistant_new_key = "ctrl"
 assistant_continue_key = "shift"
+
+# The assistant sees the monitor under the cursor when you give it a command (and can look again,
+# draw on the screen, click and type). Only these monitors exist for it.
+screen_share = true
+desk_screens = ["DP-2", "DP-1"]
 
 # Read the voice assistant's replies aloud (Piper, local CPU). Speed 1 = normal, 2 = twice as fast.
 tts_enabled = true

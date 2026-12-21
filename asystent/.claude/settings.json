@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__dyktafon",
+      "Read(/run/user/1000/dyktafon/**)"
+    ]
+  }
+}

@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from . import config, icons, keys
 from .audio import RATE, Recorder, Sounds
 from .backend import IO_DIR, Backend, WorkerError
+from .desk import Desk, DeskError
 from .tts import Speaker
 from .typer import Typer
 
@@ -96,6 +97,9 @@ class Bridge(QObject):
     done = pyqtSignal(dict)
 
 
+DESK_COMMANDS = {"screen", "cursor", "overlay", "speak", "pointer", "keys", "confirm"}
+
+
 class Daemon:
     def __init__(self, app: QApplication) -> None:
         self.app = app
@@ -114,6 +118,7 @@ class Daemon:
         if self.cfg.tts_enabled:
             threading.Thread(target=self.speaker.warm, daemon=True, name="tts-warm").start()
         self.backend = Backend(self.cfg, self.bridge.changed.emit, self.bridge.notify.emit)
+        self.desk = Desk(list(self.cfg.desk_screens), say=self._say_now, overlay_factory=self._make_overlay)
 
         self.recorder: Recorder | None = None
         self.last_release_t = 0.0
@@ -169,28 +174,109 @@ class Daemon:
         os.chmod(config.SOCKET, 0o600)
         srv.listen(8)
 
+        def handle(conn: socket.socket) -> None:
+            with conn:
+                try:
+                    line = conn.makefile("r").readline()
+                    msg = json.loads(line)
+                except (OSError, ValueError):
+                    return
+                cmd = msg.get("cmd")
+                if cmd == "status":
+                    reply = self.status_dict()
+                elif cmd == "transcribe":
+                    reply = self.transcribe_file(msg.get("path", ""))
+                elif cmd in DESK_COMMANDS:
+                    reply = self.desk_command(msg)
+                else:
+                    self.bridge.command.emit(msg)
+                    reply = {"ok": True}
+                try:
+                    conn.sendall((json.dumps(reply, ensure_ascii=False) + "\n").encode())
+                except OSError:
+                    pass
+
         def loop() -> None:
             while True:
                 conn, _ = srv.accept()
-                with conn:
-                    try:
-                        line = conn.makefile("r").readline()
-                        msg = json.loads(line)
-                    except (OSError, ValueError):
-                        continue
-                    if msg.get("cmd") == "status":
-                        reply = self.status_dict()
-                    elif msg.get("cmd") == "transcribe":
-                        reply = self.transcribe_file(msg.get("path", ""))
-                    else:
-                        self.bridge.command.emit(msg)
-                        reply = {"ok": True}
-                    try:
-                        conn.sendall((json.dumps(reply, ensure_ascii=False) + "\n").encode())
-                    except OSError:
-                        pass
+                # WHY: a confirmation waits for the user up to a minute; press/release must not queue behind it
+                threading.Thread(target=handle, args=(conn,), daemon=True, name="conn").start()
 
         threading.Thread(target=loop, daemon=True, name="socket").start()
+
+    # ---- the assistant's eyes, pen and hands (desk.py; used by mcp_server.py) ----------------
+
+    def desk_command(self, msg: dict) -> dict:
+        cmd = msg.get("cmd")
+        try:
+            if cmd in ("screen", "cursor") and not self.cfg.screen_share:
+                return {"ok": False, "error": "użytkownik wyłączył podgląd ekranu (tray: „Asystent widzi ekran”)"}
+            if cmd == "screen":
+                return self.desk.screenshot(str(msg.get("monitor") or "cursor"))
+            if cmd == "cursor":
+                return self.desk.cursor()
+            if cmd == "overlay":
+                if msg.get("clear"):
+                    return self.desk.clear()
+                return self.desk.draw(list(msg.get("items") or []), float(msg.get("seconds", 8)),
+                                      bool(msg.get("replace", True)))
+            if cmd == "speak":
+                text = str(msg.get("text") or "").strip()
+                if not text:
+                    return {"ok": False, "error": "pusty tekst"}
+                self._say_now(text, bool(msg.get("wait")))
+                return {"ok": True}
+            if cmd == "pointer":
+                if self.recorder:
+                    return {"ok": False, "error": "użytkownik właśnie mówi: spróbuj za chwilę"}
+                return self.desk.pointer(str(msg.get("action") or "click"), msg.get("monitor"),
+                                         msg.get("x"), msg.get("y"), int(msg.get("amount") or 3))
+            if cmd == "keys":
+                if self.recorder:
+                    return {"ok": False, "error": "użytkownik właśnie mówi: spróbuj za chwilę"}
+                if msg.get("combo"):
+                    return self.desk.combo(str(msg["combo"]))
+                text = str(msg.get("text") or "")
+                ok = self.typer.type(text, self.cfg.type_delay_ms)
+                return {"ok": bool(ok)} if ok else {"ok": False, "error": "nie udało się wpisać"}
+            if cmd == "confirm":
+                return self.desk.confirm(str(msg.get("text") or "Czy mogę?"), float(msg.get("timeout") or 30))
+        except DeskError as ex:
+            return {"ok": False, "error": str(ex)}
+        except Exception as ex:  # noqa: BLE001
+            log.exception("desk %s", cmd)
+            return {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
+        return {"ok": False, "error": f"nieznane polecenie {cmd}"}
+
+    def _say_now(self, text: str, wait: bool = False) -> None:
+        def run() -> None:
+            self.speaker.say(text, self.cfg.tts_speed, self.bridge.changed.emit, self.cfg.tts_volume)
+        if wait:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True, name="say").start()
+
+    def _make_overlay(self):
+        from .overlay import OverlayClient
+
+        client = OverlayClient(list(self.cfg.desk_screens))
+        client.start()
+        return client
+
+    def _grab_screen(self, session: Session) -> None:
+        """The screen as the user saw it when they started speaking to the assistant (background)."""
+        if not self.cfg.screen_share or getattr(session, "screen_thread", None):
+            return
+
+        def run() -> None:
+            try:
+                session.screen = self.desk.screenshot("cursor")  # type: ignore[attr-defined]
+            except Exception as ex:  # noqa: BLE001
+                log.warning("screen for assistant: %s", ex)
+
+        t = threading.Thread(target=run, daemon=True, name="screen")
+        session.screen_thread = t  # type: ignore[attr-defined]
+        t.start()
 
     def transcribe_file(self, path: str) -> dict:
         """Transcribe a WAV or raw float32 16 kHz file without typing it (for tests)."""
@@ -262,6 +348,8 @@ class Daemon:
             self.fail(f"Nie mogę nagrywać: {ex}")
             return
         session.assistant = self._assistant_mode()
+        if session.assistant:
+            self._grab_screen(session)
         if self.cfg.sounds:
             self.sounds.play({"new": "assistant", "continue": "assistant_continue"}.get(session.assistant or "", "start"))
         threading.Thread(target=self.backend.prepare, daemon=True, name="prepare").start()
@@ -279,6 +367,8 @@ class Daemon:
         if not session.assistant and rec.phrases == 0:
             # WHY: a modifier pressed a moment after the button still counts
             session.assistant = self._assistant_mode()
+            if session.assistant:
+                self._grab_screen(session)
 
         def finish() -> None:
             audio = rec.stop()
@@ -309,6 +399,8 @@ class Daemon:
         """A phrase cut at a pause while recording: transcribe and type it now (recorder thread)."""
         if not session.assistant and not session.texts:
             session.assistant = self._assistant_mode()
+            if session.assistant:
+                self._grab_screen(session)
         # WHY: for the assistant too: phrases are transcribed while you speak (not typed), so at
         # release only the last one is left and the message goes out sooner.
         mode = self.cfg.stream
@@ -407,7 +499,7 @@ class Daemon:
     def _to_assistant(self, ses: Session) -> None:
         """Ctrl/Shift + dictation: after a short chance to cancel, start a thread in the assistant
         project, or send the text to the last one."""
-        text = ses.text
+        text = ses.text + self._screen_note(ses)
         t0 = time.monotonic()
         t3, t3_env = self._t3()
         project = str(Path(self.cfg.assistant_project).expanduser())
@@ -460,6 +552,21 @@ class Daemon:
         title = "Wysłane do asystenta" + (" (ten sam wątek)" if thread else "")
         if self._notify(title, text, {"open": "Otwórz T3"}, 8) == "open":
             subprocess.Popen([*t3, "app", project], env=t3_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _screen_note(self, ses: Session) -> str:
+        t = getattr(ses, "screen_thread", None)
+        if t is not None:
+            t.join(4)
+        shot = getattr(ses, "screen", None)
+        if not shot or not shot.get("shots"):
+            return ""
+        s = shot["shots"][0]
+        cur = shot.get("cursor")
+        where = f"; kursor: x={cur['x']}, y={cur['y']}" if cur and cur.get("monitor") == s["monitor"] else ""
+        side = {"left": "lewy", "right": "prawy"}.get(s["monitor"], s["monitor"])
+        return (f"\n\n[dyktafon: ekran użytkownika w chwili polecenia, monitor {s['monitor']} ({side}): "
+                f"{s['path']} ({s['width']}x{s['height']}{where}). Obejrzyj go (Read) tylko jeśli "
+                f"polecenie dotyczy tego, co widać.]")
 
     def _speak_reply(self, thread: str, run_id: str | None, sent_text: str) -> None:
         """Wait for the assistant's turn to end, then read its reply aloud.
@@ -514,6 +621,10 @@ class Daemon:
             threading.Thread(target=self.speaker.say, daemon=True, args=(
                 "Tak będę teraz mówić.", self.cfg.tts_speed, self.bridge.changed.emit, volume)).start()
 
+    def toggle_screen_share(self, on: bool) -> None:
+        self._write_setting("screen_share", "true" if on else "false")
+        self.cfg.screen_share = on
+
     def toggle_tts(self, on: bool) -> None:
         self._write_setting("tts_enabled", "true" if on else "false")
         self.cfg.tts_enabled = on
@@ -557,7 +668,10 @@ class Daemon:
                     ses.ms += int(reply.get("ms") or 0)
                     if reply.get("dropped"):
                         ses.dropped.append(reply["dropped"])
-                    if text and ses.assistant:
+                    if text and not ses.assistant and self.desk.confirm_pending and self.desk.answer(text):
+                        log.info("dictation answered a confirmation: %s", text)
+                        ses.texts.append(text)
+                    elif text and ses.assistant:
                         ses.texts.append(text)
                     elif text:
                         self.stage = "typing"
@@ -815,6 +929,10 @@ class Daemon:
                 args=(self.speaker.last_text, self.cfg.tts_speed, self.bridge.changed.emit, self.cfg.tts_volume),
                 daemon=True).start())
 
+        eyes = QAction("👁 Asystent widzi ekran", m, checkable=True, checked=self.cfg.screen_share)
+        eyes.triggered.connect(self.toggle_screen_share)
+        m.addAction(eyes)
+
         sounds = QAction("🔔 Dźwięki", m, checkable=True, checked=self.cfg.sounds)
         sounds.triggered.connect(self.toggle_sounds)
         m.addAction(sounds)
@@ -919,6 +1037,7 @@ class Daemon:
         self.backend.shutdown()
         self.typer.close()
         self.speaker.close()
+        self.desk.close()
         try:
             config.SOCKET.unlink()
         except FileNotFoundError:
