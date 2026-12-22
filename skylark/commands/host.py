@@ -6,7 +6,8 @@ class Hud(Protocol):
 
 
 class Speaker(Protocol):
-    last_text: str
+    @property
+    def last_text(self) -> str: ...
 
 
 class Reminders(Protocol):

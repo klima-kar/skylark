@@ -45,7 +45,7 @@ def _settings_file(problem: Problem) -> Check:
 
 
 def _surviving_errors(check: Callable[[Config], Iterator[Check]], config: Config) -> list[Check]:
-    found = []
+    found: list[Check] = []
     try:
         found.extend(check(config))
     except Exception as error:

@@ -42,7 +42,8 @@ class Worker:
         threading.Thread(target=self._read, daemon=True, name=f"worker-{launch.device}").start()
 
     def transcribe(self, audio_file: str, context: str, assistant: bool) -> Message:
-        number, answer = next(self._numbers), Future()
+        number = next(self._numbers)
+        answer: Future[Message] = Future()
         self._answers[number] = answer
         try:
             self._send({"id": number, "audio": audio_file, "context": context, "assistant": assistant})
