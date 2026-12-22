@@ -48,7 +48,7 @@ class Config:
     assistant_enabled: bool = True
     assistant_project: str = str(Path(__file__).parent.parent / "asystent")
     assistant_provider: str = "claudeAgent"
-    assistant_model: str = "claude-haiku-5-5"
+    assistant_model: str = "claude-sonnet-5-6"
     assistant_options: list[str] = field(default_factory=lambda: ["effort=low"])
     assistant_confirm_seconds: float = 0
     assistant_new_key: str = "ctrl"

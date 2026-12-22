@@ -53,7 +53,7 @@ assistant_enabled = true
 # The assistant's project in T3 Code; by default asystent/ in the dyktafon repo
 # assistant_project = "~/Code/dyktafon/asystent"
 assistant_provider = "claudeAgent"
-assistant_model = "claude-haiku-5-5"
+assistant_model = "claude-sonnet-5-6"
 assistant_options = ["effort=low"]
 assistant_confirm_seconds = 0
 # Modifiers held with the button: "ctrl", "shift" or "alt". New thread / continue the last one.

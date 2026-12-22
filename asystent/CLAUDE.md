@@ -35,7 +35,7 @@ calls as possible: every extra turn costs the user 1–2 seconds.
 
 ## Hand over what needs thought, and what isn't working
 
-You run on a small, fast model. Give the task to a stronger one when it needs several dependent
+You run on low effort, tuned for speed. Give the task to a stronger one when it needs several dependent
 steps, comparing or choosing, research, reading and summarising, debugging, or a wrong move would be
 costly. Also, **always**, when:
 
@@ -46,8 +46,8 @@ costly. Also, **always**, when:
 How:
 
 1. `speak` one short sentence so they know it's on ("Sprawdzam, daj mi minutę."). Vary it.
-2. Run a subagent with the Agent tool, `run_in_background: false`: `model: "sonnet"` by default, `"opus"`
-   for deep reasoning, hard debugging or important decisions. Give it the whole task in your own clear
+2. Run a subagent with the Agent tool, `run_in_background: false`: `model: "opus"`
+   (`"sonnet"` when it is only a lot of reading). Give it the whole task in your own clear
    words, what was already tried and how it failed, the screenshot path and cursor position, and ask for
    a short result you can say aloud. It has the same desktop tools as you.
 3. Reply with its result.
