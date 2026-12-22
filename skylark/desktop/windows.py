@@ -1,13 +1,13 @@
 import json
 import logging
+import re
 import time
+from typing import Any
 
-from skylark.desktop.applications import App, find_apps, start
+from skylark.desktop.applications import App, names_of, start
 from skylark.desktop.geometry import Box
 from skylark.desktop.kwin import KWin
-from skylark.matching import fold, score
-
-__all__ = ["ACTIONS", "Window", "Windows", "find_apps"]
+from skylark.matching import fold, same_name, score, words
 
 log = logging.getLogger("skylark.windows")
 
@@ -27,6 +27,8 @@ SECONDS_TO_SETTLE = 0.6
 SECONDS_TO_CLOSE = 1.5
 SETTLING_PAUSE = 0.1
 LAUNCH_PAUSE = 0.25
+WORDS_LEFT_UNSAID = 1
+_TITLE_SEPARATORS = re.compile(r"\s[-–|/·:]\s|—|: ")
 
 _LIST = """
 return workspace.stackingOrder.filter(function (window) {
@@ -67,6 +69,22 @@ if (half) {
 }
 workspace.activeWindow = window;
 workspace.raiseWindow(window);
+return true;
+"""
+
+_PLACE = """
+var id = %(id)s, place = %(place)s;
+var window = workspace.windowList().filter(function (open) { return String(open.internalId) === id; })[0];
+if (!window) throw "the window is gone";
+window.minimized = false;
+if (window.fullScreen) window.fullScreen = false;
+window.setMaximize(false, false);
+var output = workspace.screens.filter(function (connected) { return connected.name === place.screen; })[0];
+if (!output) return false;
+if (window.output.name !== place.screen) workspace.sendClientToScreen(window, output);
+window.frameGeometry = {x: place.x, y: place.y, width: place.w, height: place.h};
+if (place.maximized) window.setMaximize(true, true);
+if (place.fullscreen) window.fullScreen = true;
 return true;
 """
 
@@ -119,6 +137,12 @@ class Windows:
         returned_to_its_old_monitor = bool(after and screen and after["screen"] != screen)
         return self._act_and_watch(window_id, action, screen) if returned_to_its_old_monitor else after
 
+    def place(self, window_id: str, place: dict[str, Any]) -> None:
+        self.kwin.run(_PLACE % {"id": json.dumps(window_id), "place": json.dumps(place)})
+
+    def raise_window(self, window_id: str) -> None:
+        self._act(window_id, "focus", None)
+
     def raise_app(self, names: tuple[str, ...]) -> None:
         topmost = next(iter(self.of_app(names)), None)
         if topmost and not topmost["active"]:
@@ -126,7 +150,7 @@ class Windows:
 
     def launch(self, app: App, wait: float) -> Window | None:
         before = {window["id"] for window in self.list()}
-        start(app)
+        start(app.id)
         log.info("launch: %s", app.id)
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
@@ -154,5 +178,19 @@ class Windows:
         return now
 
 
+def application(window: Window) -> str:
+    return f"{window['app']} {window['cls']} {names_of(window['app'])}"
+
+
+def is_called(window: Window, name: str) -> bool:
+    return same_name(name, application(window)) or is_titled(window, name)
+
+
+def is_titled(window: Window, name: str) -> bool:
+    longest = len(words(name)) + WORDS_LEFT_UNSAID
+    parts = (part for part in _TITLE_SEPARATORS.split(window["title"]) if len(words(part)) <= longest)
+    return any(same_name(name, part) for part in parts)
+
+
 def _likeness(query: str, window: Window) -> float:
-    return max(score(query, f"{window['app']} {window['cls']}"), 0.9 * score(query, window["title"]))
+    return max(score(query, application(window)), 0.9 * score(query, window["title"]))

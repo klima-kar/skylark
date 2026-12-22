@@ -3,7 +3,13 @@ import QtQuick
 Page {
     id: page
 
-    readonly property string wayToStart: settings.values.shortcut_dictate.split("+").join(" + ") || mouseButton.connected
+    readonly property string wayToStart: settings.values.shortcut_dictate.split("+").join(" + ") || mouseButtonToDictate()
+
+    function mouseButtonToDictate() {
+        const button = mouseButton.connected;
+        const key = settings.values.assistant_enabled ? settings.values.dictate_key : "none";
+        return button && key !== "none" ? key[0].toUpperCase() + key.slice(1) + " + " + button : button;
+    }
 
     function labelOf(id, options) {
         const found = options.find(option => option.id === id);

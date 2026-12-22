@@ -2,14 +2,13 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 
 from skylark.desktop.overlay.bubble import SPEECH, Bubble
-from skylark.desktop.overlay.fields import Fields, RequestError
-from skylark.desktop.overlay.geometry import Screens, Side, grown, preferring, united
+from skylark.desktop.overlay.fields import Fields
+from skylark.desktop.overlay.geometry import Screens, Side, preferring
 from skylark.desktop.overlay.item import Item
 from skylark.desktop.overlay.palette import (
     ASSISTANT_COLOR,
     BRIGHT_TEXT,
     FAINT_TEXT,
-    TAG_COLOR,
     Face,
     pulse,
     translucent,
@@ -134,41 +133,3 @@ class Status(Item):
 
 def _elide_mode(still_speaking: bool) -> Qt.TextElideMode:
     return Qt.TextElideMode.ElideLeft if still_speaking else Qt.TextElideMode.ElideRight
-
-
-class Tags(Item):
-    default_color = TAG_COLOR
-    max_count = 500
-    max_length = 8
-
-    def __init__(self, fields: Fields, screens: Screens) -> None:
-        super().__init__(fields, screens)
-        tags = fields.raw("tags")
-        if not isinstance(tags, list) or not 1 <= len(tags) <= self.max_count:
-            raise fields.invalid(f"needs a list of 1 to {self.max_count} [x, y, text]")
-        self._face = Face(14, QFont.Weight.Bold)
-        self._tags = [self._read_tag(tag) for tag in tags]
-
-    @property
-    def bounds(self) -> QRectF:
-        return grown(united(rect for rect, _ in self._tags), 2)
-
-    def paint(self, painter: QPainter, screen: QRectF, elapsed: float) -> None:
-        painter.setFont(self._face.font)
-        painter.setBrush(self.color)
-        for rect, text in self._tags:
-            if not rect.intersects(screen):
-                continue
-            painter.setPen(QPen(QColor(0, 0, 0, 200), 1))
-            painter.drawRoundedRect(rect, 3, 3)
-            painter.setPen(QColor(10, 10, 14))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-
-    def _read_tag(self, tag: object) -> tuple[QRectF, str]:
-        if not isinstance(tag, list) or len(tag) != 3:
-            raise RequestError("tags: each one is [x, y, text]")
-        x, y, label = tag
-        text = str(label)[: self.max_length]
-        width = self._face.metrics.horizontalAdvance(text) + 8
-        place = Fields({"x": x, "y": y})
-        return QRectF(place.number("x"), place.number("y"), width, self._face.metrics.height() + 1), text

@@ -72,7 +72,7 @@ class MouseButton(OpenSettingsWindow):
         self.backend.mouseButton.changed.emit()
         self.wait(100)
         self.assertIn("Logitech through Solaar", self.texts())
-        self.assertNotIn("This key held together with the mouse button.", self.texts())
+        self.assertNotIn("The mouse button alone, or together with this key.", self.texts())
 
     def test_connecting_and_giving_back(self) -> None:
         self.solaar_installed = True
@@ -87,7 +87,7 @@ class MouseButton(OpenSettingsWindow):
             {
                 "You hold “DPI Switch” and speak.",
                 "Disconnect",
-                "This key held together with the mouse button.",
+                "The mouse button alone, or together with this key.",
             },
             self.texts(),
         )

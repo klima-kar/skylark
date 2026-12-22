@@ -17,6 +17,8 @@ STEPS = {
     "controls": "Looking for a button",
     "type_text": "Typing",
     "press_keys": "Pressing",
+    "sound": "Changing the sound",
+    "voice": "Changing the voice",
     "confirm": "Asking you",
     "routine": "Routine",
     "remember": "Remembering",

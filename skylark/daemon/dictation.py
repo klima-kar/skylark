@@ -1,5 +1,5 @@
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from dataclasses import dataclass
 from functools import partial
 
@@ -20,6 +20,7 @@ from skylark.speech.backend import Backend
 from skylark.speech.recorder import RATE, Recorder
 
 SHORTEST_RECORDING_SECONDS = 0.2
+WITHOUT_A_KEY = "none"
 START_SOUNDS = {
     Mode.DICTATE: "start",
     Mode.NEW: "assistant",
@@ -48,6 +49,7 @@ class Dictation(QObject):
         output: TextOutput,
         listening: Listening,
         feedback: Feedback,
+        screen_is_locked: Callable[[], bool],
     ) -> None:
         super().__init__()
         self.current: Recording | None = None
@@ -61,6 +63,7 @@ class Dictation(QObject):
         self._transcriber = transcriber
         self._output = output
         self._listening = listening
+        self._screen_is_locked = screen_is_locked
         self._voice = feedback.voice
         self._chimes = feedback.chimes
         self._events = feedback.events
@@ -91,6 +94,9 @@ class Dictation(QObject):
         self._voice.stop()
         came_after_its_own_release = at < self._last_release
         if self.recording or self.paused or came_after_its_own_release:
+            return
+        if self._screen_is_locked():
+            self._chimes.play("cancel")
             return
         session = Session(by_shortcut=shortcut is not None)
         recorder = self._recorder_for(session)
@@ -166,12 +172,16 @@ class Dictation(QObject):
     def _take_phrase(self, session: Session, audio: np.ndarray, draft: Draft | None) -> bool:
         if not session.texts:
             self._notice_late_modifier(session)
-        keys_are_held = session.by_shortcut and self._settings.shortcut_hold
-        would_type_commands = keys_are_held and not session.for_assistant
-        if would_type_commands or not self._transcribes_while_recording():
+        if self._would_type_commands(session) or not self._transcribes_while_recording():
             return False
         self._transcriber.submit(audio, session, draft=draft)
         return True
+
+    def _would_type_commands(self, session: Session) -> bool:
+        if session.for_assistant:
+            return False
+        held_shortcut = session.by_shortcut and self._settings.shortcut_hold
+        return held_shortcut or bool(self._modifiers.held())
 
     def _transcribes_while_recording(self) -> bool:
         if self._settings.stream != "gpu":
@@ -181,8 +191,14 @@ class Dictation(QObject):
         return not every_pass_costs_the_same_seconds
 
     def _notice_late_modifier(self, session: Session) -> None:
-        if not session.for_assistant and not session.by_shortcut:
-            self._address(session, self._mode_of_held_keys())
+        if session.by_shortcut or session.mode is not self._mode_of(held=set()):
+            return
+        mode = self._mode_of_held_keys()
+        if mode is session.mode:
+            return
+        if session.for_assistant:
+            self._listening.end()
+        self._address(session, mode)
 
     def _address(self, session: Session, mode: Mode) -> None:
         session.mode = mode if self._settings.assistant_enabled else Mode.DICTATE
@@ -191,14 +207,19 @@ class Dictation(QObject):
             self.command_began.emit(session.mode)
 
     def _mode_of_held_keys(self) -> Mode:
-        if not self._settings.assistant_enabled:
+        return self._mode_of(self._modifiers.held())
+
+    def _mode_of(self, held: Set[str]) -> Mode:
+        settings = self._settings
+        if not settings.assistant_enabled:
             return Mode.DICTATE
-        held = self._modifiers.held()
-        if self._settings.assistant_continue_key in held:
-            return Mode.CONTINUE
-        if self._settings.assistant_new_key in held:
-            return Mode.NEW
-        return Mode.DICTATE
+        keys = {
+            settings.assistant_continue_key: Mode.CONTINUE,
+            settings.assistant_new_key: Mode.NEW,
+            settings.dictate_key: Mode.DICTATE,
+        }
+        pressed = (mode for key, mode in keys.items() if key in held)
+        return next(pressed, keys.get(WITHOUT_A_KEY, Mode.DICTATE))
 
     def _is_recorded(self, session: Session) -> bool:
         current = self.current

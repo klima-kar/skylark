@@ -7,7 +7,7 @@ from skylark.input.typer import Typer
 
 LIFTING_ONE_KEY_SECONDS = 0.03
 LIFTING_THE_WHOLE_HAND_SECONDS = 0.6
-HELD_MODIFIERS_LIMIT_SECONDS = 2
+HELD_MODIFIERS_LIMIT_SECONDS = 10
 HELD_MODIFIERS_PAUSE_SECONDS = 0.03
 
 
@@ -26,7 +26,7 @@ class TextOutput:
         self._modifiers = modifiers
 
     def type(self, text: str, after_shortcut: bool = False) -> None:
-        if after_shortcut:
+        if after_shortcut or self._modifiers.held():
             self._wait_until_letters_are_not_commands()
         ending = " " if self._settings.trailing_space else ""
         self._typer.type(text + ending, self._settings.type_delay_ms)

@@ -10,10 +10,12 @@ from skylark.daemon.messages import Handler, Message, Reply, failure, text
 from skylark.daemon.reminders import Reminders
 from skylark.daemon.replies import Replies
 from skylark.daemon.routines import RoutineRequests
+from skylark.daemon.voice import Voice
 from skylark.desktop.accessibility import ControlsError
 from skylark.desktop.desk import Desk, DeskError
 from skylark.desktop.hands import Hands, Refused
 from skylark.desktop.kwin import KWinError
+from skylark.desktop.sound import Sound
 from skylark.i18n import tr
 
 LOOK_DELAY_SECONDS = 0.15
@@ -42,12 +44,16 @@ class DesktopRequests:
         replies: Replies,
         routines: RoutineRequests,
         reminders: Reminders,
+        sound: Sound,
+        voice: Voice,
     ) -> None:
         self._settings = settings
         self._desk = desk
         self._hands = hands
         self._turns = turns
         self._replies = replies
+        self._sound = sound
+        self._voice = voice
         self.commands = {
             "screen": Command(self._screen, needs_unlocked_screen=True, shows_the_screen=True),
             "cursor": Command(self._cursor, shows_the_screen=True),
@@ -65,6 +71,8 @@ class DesktopRequests:
             "confirm": Command(self._confirm, needs_unlocked_screen=True),
             "overlay": Command(self._overlay),
             "speak": Command(self._speak),
+            "sound": Command(self._change_sound),
+            "voice": Command(self._change_voice),
             "remember": Command(self._remember),
             "routine": Command(routines.answer),
             "remind": Command(reminders.remind),
@@ -162,6 +170,16 @@ class DesktopRequests:
             return failure("empty text")
         heard = self._replies.speak(words, wait=bool(message.get("wait")))
         return {"ok": True} if heard else {"ok": True, "muted": True}
+
+    def _change_sound(self, message: Message) -> Reply:
+        return {"ok": True, "state": self._sound.do(text(message, "action"), message.get("percent"))}
+
+    def _change_voice(self, message: Message) -> Reply:
+        if message.get("speed"):
+            self._voice.set_speed(float(message["speed"]))
+        if message.get("volume"):
+            self._voice.set_volume(float(message["volume"]))
+        return {"ok": True, "speed": self._settings.tts_speed, "volume": self._settings.tts_volume}
 
     def _remember(self, message: Message) -> Reply:
         memory = memory_of(self._settings)

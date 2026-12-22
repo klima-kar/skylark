@@ -12,7 +12,7 @@ from skylark import languages
 from skylark.config import Config
 from skylark.desktop import confirmation, safety, windows
 from skylark.desktop.confirmation import Confirmation, yes_or_no
-from skylark.desktop.errors import Ambiguous, DeskError, Refused
+from skylark.desktop.errors import DeskError, Refused
 from skylark.desktop.hands import Hands
 from tests.fake_desktop import LEFT, control, screens, window
 from tests.temporary import InTemporaryFolder
@@ -230,7 +230,7 @@ class HandsAtWork(InTemporaryFolder):
 
     def test_several_that_match(self):
         self.controls = [control("Edit", x=0), control("Edit", x=300), control("Edit", x=600, disabled=True)]
-        with self.assertRaises(Ambiguous) as caught:
+        with self.assertRaises(Refused) as caught:
             self.hands.click_on("edit")
         self.assertIn("2. button “Edit” (left 162,5)", str(caught.exception))
         self.assertEqual(self.hands.click_on("edit", nth=2)["x"], 300)
@@ -242,27 +242,8 @@ class HandsAtWork(InTemporaryFolder):
             control("Save all the open documents now"),
             control("Save as a new template file", x=200),
         ]
-        self.assertRaises(Ambiguous, self.hands.click_on, "save")
+        self.assertRaises(Refused, self.hands.click_on, "save")
         self.assertEqual(self.hands.click_on("save", nth=2)["x"], 200)
-
-    def test_numbers_as_one_reads(self):
-        row = control("A row", "list item", y=100, w=500)
-        self.controls = [
-            row,
-            control("Third", x=5, y=105),
-            control("Second", x=200, y=3),
-            control("First", y=0),
-        ]
-        self.assertEqual(self.hands.show_numbers(), 3)
-        self.assertTrue(self.hands.numbers_shown)
-        self.assertEqual(self.hands.click_number(2)["name"], "Second")
-        self.assertRaises(Refused, self.hands.click_number, 2)
-
-    def test_numbers_of_a_window_that_moved(self):
-        self.controls = [control()]
-        self.hands.show_numbers()
-        self.open = [window(x=40)]
-        self.assertRaises(Refused, self.hands.click_number, 1)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 import contextlib
 import json
-import os
 import queue
 import subprocess
 import threading
@@ -8,7 +7,7 @@ from collections.abc import Iterable
 from typing import IO
 
 from skylark import paths
-from skylark.desktop.overlay.protocol import SCREENS_VARIABLE, Message
+from skylark.desktop.overlay.protocol import Message
 
 LOG_FILE = paths.STATE_DIR / "overlay.log"
 READY_TIMEOUT_SECONDS = 15.0
@@ -21,8 +20,7 @@ class OverlayError(Exception):
 
 
 class OverlayClient:
-    def __init__(self, screens: Iterable[str] = ()) -> None:
-        self._screens = tuple(screens)
+    def __init__(self) -> None:
         self._lock = threading.RLock()
         self._server: _Server | None = None
 
@@ -63,7 +61,7 @@ class OverlayClient:
         if self._server is not None and self._server.alive:
             return self._server
         self._discard_server()
-        server = _Server(self._screens)
+        server = _Server()
         if not server.becomes_ready():
             server.kill()
             raise OverlayError(f"overlay process did not become ready (see {LOG_FILE})")
@@ -94,14 +92,14 @@ class OverlayClient:
             self._server = None
 
 
-def start_overlay(screens: Iterable[str]) -> OverlayClient:
-    overlay = OverlayClient(screens)
+def start_overlay() -> OverlayClient:
+    overlay = OverlayClient()
     overlay.start()
     return overlay
 
 
 class _Server:
-    def __init__(self, screens: Iterable[str]) -> None:
+    def __init__(self) -> None:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         try:
             with LOG_FILE.open("ab") as log:
@@ -110,7 +108,6 @@ class _Server:
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=log,
-                    env={**os.environ, SCREENS_VARIABLE: ",".join(screens)},
                 )
         except OSError as error:
             raise OverlayError(f"overlay process did not start: {error}") from error

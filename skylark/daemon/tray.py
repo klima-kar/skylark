@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QSystemTrayIcon
 from skylark import icons
 from skylark.brand import NAME
 from skylark.daemon.dictation import Dictation
-from skylark.daemon.menu import Menu
+from skylark.daemon.menu import Menu, open_settings
 from skylark.daemon.overview import Overview
 from skylark.daemon.session import Mode
 from skylark.daemon.transcription import Transcriber
@@ -65,7 +65,7 @@ class Tray(QObject):
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self._dictation.toggle()
+            open_settings()
         elif reason == QSystemTrayIcon.ActivationReason.MiddleClick:
             self._dictation.toggle_pause()
 

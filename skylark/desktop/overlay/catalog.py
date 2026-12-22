@@ -5,7 +5,7 @@ from skylark.desktop.overlay.fields import Fields, RequestError
 from skylark.desktop.overlay.geometry import Screens
 from skylark.desktop.overlay.item import Item
 from skylark.desktop.overlay.markers import Arrow, Box, Circle, Cursor, Highlight
-from skylark.desktop.overlay.panels import Speech, Status, Tags
+from skylark.desktop.overlay.panels import Speech, Status
 
 MAX_ITEMS = 64
 
@@ -18,7 +18,6 @@ ITEM_TYPES: dict[str, type[Item]] = {
     "svg": Drawing,
     "cursor": Cursor,
     "status": Status,
-    "tags": Tags,
 }
 
 

@@ -104,9 +104,7 @@ class Daemon:
         self._controls = equipment.controls()
         self._shortcuts = equipment.shortcuts()
         self._desk = desk = equipment.desk(settings, say=voice.say, overlay_factory=start_overlay)
-        hud = Hud(
-            desk.overlay, lambda: desk.current_monitor().name, lambda: settings.hud and not desk.locked()
-        )
+        hud = Hud(desk.overlay, desk.screen_under_the_mouse, lambda: settings.hud and not desk.locked())
         self._feedback = Feedback(hud, voice, Chimes(settings, equipment.sounds), events)
 
     def _create_dictation(self) -> None:
@@ -124,6 +122,7 @@ class Daemon:
             self._output,
             Listening(settings, self._desk, self._feedback.hud),
             self._feedback,
+            self._desk.locked,
         )
 
     def _create_tray(self) -> None:

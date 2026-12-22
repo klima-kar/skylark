@@ -16,7 +16,9 @@ class Listening:
 
     def begin(self, session: Session, still_recorded: Callable[[Session], bool]) -> None:
         show = partial(self._show, session, still_recorded)
-        if self._settings.screen_share:
+        if session.screen:
+            show()
+        elif self._settings.screen_share:
             session.screen = ScreenAtCommand(partial(self._desk.screenshot, "cursor"), then=show)
         else:
             show()

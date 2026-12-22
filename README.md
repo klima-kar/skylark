@@ -23,7 +23,8 @@ To have an agent do it, give it [INSTALL.md](INSTALL.md). `skylark uninstall` ta
 | | |
 |---|---|
 | dictate, new command, continue the last one | the shortcuts from `skylark settings`, or a Logitech button through Solaar |
-| simple commands, done at once without a model | "scroll down", "open Steam", "click Save", "quieter", "remind me in an hour to…" |
+| with the mouse button | alone: goes on in the last conversation; Shift: a new one; Ctrl: dictates |
+| commands | "scroll down", "open Steam", "click Save", "quieter", "remind me in an hour to…" |
 | stop the assistant | "stop", or Esc twice |
 | correct it while it works | hold the "continue" shortcut and speak |
 | your own names for pages, memory, routines | settings → Memory; "remember that…", "save the window layout as work" |
@@ -40,7 +41,7 @@ A new translation is a folder in `skylark/languages/`.
 |---|---|
 | `skylark/daemon` | puts everything together: dictation, assistant, tray, control socket |
 | `skylark/speech`, `voice`, `input` | Whisper, Piper, typing and shortcuts |
-| `skylark/desktop`, `commands`, `assistant` | the screen and windows, commands without a model, MCP tools and T3 Code |
+| `skylark/desktop`, `assistant` | the screen and windows, MCP tools and T3 Code |
 | `skylark/settings`, `setup`, `languages` | the window, installer and doctor, translations |
 | `assistant/` | the project in which T3 Code runs the voice assistant |
 

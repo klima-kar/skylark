@@ -188,6 +188,15 @@ def wants_answer(said: str) -> bool:
     return "?" in said or bool(_asking().search(fold(said)))
 
 
+def wants_to_stop(said: str) -> bool:
+    return " ".join(re.findall(r"\w+", fold(said))) in _stopping()
+
+
+@functools.cache
+def _stopping() -> frozenset[str]:
+    return frozenset(fold(words) for each in languages.every("assistant").values() for words in each["stop"])
+
+
 @functools.cache
 def _asking() -> re.Pattern[str]:
     requests = _alternatives("answer_requests")

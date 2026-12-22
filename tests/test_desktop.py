@@ -16,11 +16,23 @@ from evdev import ecodes
 
 from skylark import paths
 from skylark.config import Config
-from skylark.desktop import accessibility, applications, keyboard, pointer, windows
+from skylark.desktop import (
+    accessibility,
+    applications,
+    keyboard,
+    layout,
+    media_players,
+    pointer,
+    sound,
+    windows,
+)
 from skylark.desktop.errors import DeskError
+from skylark.desktop.media_players import MediaPlayers
 from skylark.desktop.pen import Pen
 from skylark.desktop.screens import Bounds, Monitor, Spot, with_aliases
+from skylark.desktop.sound import Sound
 from skylark.desktop.window_control import WindowControl
+from skylark.matching import same_name
 from tests.fake_desktop import LEFT, RIGHT, control, screens, window
 from tests.temporary import InTemporaryFolder
 
@@ -58,7 +70,7 @@ class Monitors(InTemporaryFolder):
 
     def test_drawings_land_on_the_desktop(self):
         overlay = mock.Mock()
-        pen = Pen(screens(), lambda _names: overlay)
+        pen = Pen(screens(), lambda: overlay)
         pen.draw(
             [
                 {"type": "circle", "monitor": "left", "x": 10, "y": 20, "r": 5},
@@ -188,6 +200,151 @@ class Buttons(InTemporaryFolder):
         with self.assertRaises(accessibility.ControlsError):
             controls._request({"op": "enable"}, timeout=0.2)
         self.assertIsNone(controls._server)
+
+
+class Layouts(InTemporaryFolder):
+    def setUp(self):
+        super().setUp()
+        self.replace(layout.time, "sleep", mock.Mock())
+        self.replace(layout, "SECONDS_TO_STAY_PUT", 0)
+        self.replace(layout, "find_apps", lambda _name: [])
+        self.started: list[str] = []
+        self.replace(layout, "start", self.start)
+        self.open: list[dict] = []
+        self.next_window = 0
+        self.windows = mock.Mock(**{"list.side_effect": lambda: list(self.open)})
+        self.windows.place.side_effect = self.place
+
+    def start(self, app: str) -> None:
+        self.started.append(app)
+        self.next_window += 1
+        self.open.append(window(f"new {self.next_window}", app, x=500, y=500))
+
+    def place(self, window_id: str, place: dict) -> None:
+        moved = next(each for each in self.open if each["id"] == window_id)
+        moved.update({name: value for name, value in place.items() if name != "app"})
+
+    def test_every_window_returns_to_its_place(self):
+        self.open = [window("A", "web", x=10), window("B", "web", x=900, screen="DP-2"), window("C", "chat")]
+        saved = layout.Layout(self.windows).now()
+        self.open = [window("B", "web", x=880, screen="DP-2")]
+        self.assertEqual(layout.Layout(self.windows).restore(saved), [])
+        self.assertEqual(sorted(self.started), ["chat", "web"])
+        places = sorted((each["app"], each["screen"], each["x"]) for each in self.open)
+        self.assertEqual(places, [("chat", "DP-1", 0), ("web", "DP-1", 10), ("web", "DP-2", 900)])
+
+    def test_the_window_that_replaces_a_splash_takes_its_place(self):
+        saved = [{"app": "chat", "screen": "DP-2", "x": 1, "y": 2, "w": 3, "h": 4}]
+        saved[0] |= {"maximized": False, "fullscreen": False}
+
+        def fixed_splash(window_id: str, place: dict) -> None:
+            if window_id == "new 1":
+                self.open = [window("main", "chat")]
+            else:
+                self.place(window_id, place)
+
+        self.windows.place.side_effect = fixed_splash
+        self.assertEqual(layout.Layout(self.windows).restore(saved), [])
+        self.assertEqual(self.started, ["chat"])
+        self.assertEqual((self.open[0]["id"], self.open[0]["screen"]), ("main", "DP-2"))
+
+    def test_what_did_not_start_is_reported(self):
+        self.replace(layout, "SECONDS_TO_START", 0)
+        self.replace(layout, "start", lambda _app: None)
+        saved = [window("A", "chat")]
+        self.assertEqual(layout.Layout(self.windows).restore(saved), ["chat"])
+
+
+class NamesOfWindows(InTemporaryFolder):
+    def setUp(self):
+        super().setUp()
+        self.replace(windows, "names_of", {"org.kde.kcalc": "KCalc Kalkulator"}.get)
+        self.chat = window("Asystent / Kalkulator na prawy monitor", "t3code")
+        self.calculator = window("KCalc", "org.kde.kcalc", active=False)
+
+    def control(self, *opened: dict) -> WindowControl:
+        kwin = SimpleNamespace(run=lambda _script: list(opened))
+        return WindowControl(Config(), screens(), windows.Windows(kwin), mock.Mock())
+
+    def test_the_translated_name_of_the_application_comes_first(self):
+        found = self.control(self.chat, self.calculator)._find("kalkulator")
+        self.assertEqual(found[0]["id"], "KCalc")
+
+    def test_a_word_in_a_title_is_not_enough_to_close(self):
+        self.assertRaises(DeskError, self.control(self.chat).act, "kalkulator", "close", None)
+
+
+class Names(unittest.TestCase):
+    def test_inflected_and_split(self):
+        for said, name in (
+            ("firefoksa", "Firefox"),
+            ("kalkulatora", "Kalkulator"),
+            ("steama", "Steam"),
+            ("you tube", "YouTube"),
+            ("discorda", "Discord"),
+            ("home assistanta", "Home Assistant"),
+        ):
+            self.assertTrue(same_name(said, name), said)
+
+    def test_only_similar(self):
+        for said, name in (("mapy", "Mail"), ("poczta", "Pogoda"), ("firma", "Firefox"), ("steam", "Stream")):
+            self.assertFalse(same_name(said, name), said)
+
+
+class Volume(InTemporaryFolder):
+    def setUp(self):
+        super().setUp()
+        self.asked = []
+        self.replace(sound, "_wpctl", self.wpctl)
+
+    def wpctl(self, *arguments: str) -> str:
+        self.asked.append(arguments)
+        return "Volume: 0.40 [MUTED]" if arguments[0] == "get-volume" else ""
+
+    def test_the_state_afterwards_is_returned(self):
+        self.assertEqual(Sound().do("quieter"), "volume 40%, muted")
+        self.assertEqual(self.asked[0], ("set-volume", "-l", "1.0", sound.SPEAKERS, "10%-"))
+        Sound().do("volume", 30)
+        self.assertEqual(self.asked[2][-1], "30%")
+
+    def test_what_it_cannot_do(self):
+        self.assertRaises(DeskError, Sound().do, "volume")
+        self.assertRaises(DeskError, Sound().do, "explode")
+
+
+class Players(unittest.TestCase):
+    def setUp(self):
+        self.statuses = {
+            "phone.kdeconnect": "Playing",
+            "video": "Playing",
+            "music": "Paused",
+            "playerctld": "Playing",
+        }
+        self.sent = []
+        patch = mock.patch.object(media_players, "_call", self.call)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def call(self, service: str, _path: str, _interface: str, method: str, *_arguments: str) -> list:
+        prefix = "org.mpris.MediaPlayer2."
+        if method == "ListNames":
+            return [[prefix + name for name in self.statuses]]
+        name = service.removeprefix(prefix)
+        if method == "Get":
+            return [self.statuses[name]]
+        self.sent.append((name, method))
+        self.statuses[name] = {"Pause": "Paused", "Play": "Playing"}.get(method, self.statuses[name])
+        return []
+
+    def test_the_player_paused_here_plays_again(self):
+        players = MediaPlayers()
+        self.assertTrue(players.send("Pause"))
+        self.assertTrue(players.send("Play"))
+        self.assertEqual(self.sent, [("video", "Pause"), ("video", "Play")])
+
+    def test_nothing_to_play(self):
+        self.statuses = {"playerctld": "Playing"}
+        self.assertFalse(MediaPlayers().send("Pause"))
 
 
 if __name__ == "__main__":

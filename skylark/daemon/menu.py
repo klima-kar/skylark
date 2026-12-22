@@ -68,7 +68,7 @@ class Menu(QMenu):
         self._add_voice_and_model()
         self._add_switches()
         self.addSeparator()
-        self.addAction(QIcon.fromTheme("configure"), tr("Settings…"), _open_settings)
+        self.addAction(QIcon.fromTheme("configure"), tr("Settings…"), open_settings)
         self.addAction(QIcon.fromTheme("application-exit"), tr("Quit"), self._actions.quit)
 
     def _add_state(self) -> None:
@@ -79,8 +79,6 @@ class Menu(QMenu):
         if self._dictation.recording:
             self.addAction(tr("Finish recording"), self._dictation.toggle)
             self.addAction(tr("Cancel recording"), self._dictation.cancel)
-        else:
-            self.addAction(tr("Start dictating"), self._dictation.toggle)
         if self._transcriber.stage is Stage.TYPING:
             self.addAction(tr("Stop typing"), self._actions.stop_typing)
         if turn := self._turns.running():
@@ -140,7 +138,7 @@ def _copy(text: str) -> None:
         QGuiApplication.clipboard().setText(text)
 
 
-def _open_settings() -> None:
+def open_settings() -> None:
     command = [str(paths.LAUNCHER), "settings"]
     outliving_this_service = ["systemd-run", "--user", "--collect", "--quiet", "--"]
     if shutil.which("systemd-run"):

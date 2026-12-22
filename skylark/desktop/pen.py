@@ -19,7 +19,7 @@ Item = dict[str, Any]
 
 
 class Pen:
-    def __init__(self, screens: Screens, new_overlay: "Callable[[list[str]], OverlayClient] | None") -> None:
+    def __init__(self, screens: Screens, new_overlay: "Callable[[], OverlayClient] | None") -> None:
         self._screens = screens
         self._new_overlay = new_overlay
         self._overlay: OverlayClient | None = None
@@ -28,7 +28,7 @@ class Pen:
     def overlay(self) -> "OverlayClient | None":
         with self._starting:
             if self._overlay is None and self._new_overlay:
-                self._overlay = self._new_overlay(self._screens.names)
+                self._overlay = self._new_overlay()
             return self._overlay
 
     def draw(self, items: list[Item], seconds: float = 8, replace: bool = True) -> dict:
@@ -43,14 +43,12 @@ class Pen:
 
     @contextmanager
     def status_hidden(self) -> Iterator[None]:
-        hidden = self._veil(True)
-        if hidden:
+        if self._veil(True):
             time.sleep(SECONDS_TO_REDRAW)
         try:
             yield
         finally:
-            if hidden:
-                self._veil(False)
+            self._veil(False)
 
     def close(self) -> None:
         if self._overlay is not None:
@@ -62,6 +60,8 @@ class Pen:
         return bool(overlay and overlay.alive and overlay.request({"op": "veil", "on": on}).get("hidden"))
 
     def _placed(self, item: Item) -> Item:
+        if item.get("monitor") is None and item.get("x") is None and item.get("type") == "text":
+            return {**item, "screen": self._screens.name_under_the_mouse()}
         monitor = self._screens.monitor(item.get("monitor"))
         placed = {key: value for key, value in item.items() if key != "monitor"}
         if placed.get("type") == "svg":

@@ -20,7 +20,7 @@ from skylark.assistant.later import Later
 from skylark.assistant.memory import Memory
 from skylark.assistant.routines import Routines
 from skylark.assistant.tools import TOOLS
-from skylark.assistant.turns import Turns, wants_answer
+from skylark.assistant.turns import Turns, wants_answer, wants_to_stop
 
 Message = dict[str, Any]
 
@@ -196,6 +196,14 @@ class DesktopTools(WithDaemon):
         self.assertEqual(result["content"][0]["text"], "ok, opened in Firefox: https://a.example")
         self.assertFalse(result["isError"])
         self.assertEqual(self.last_message()["url"], "https://a.example")
+
+    def test_the_sound_and_the_voice(self) -> None:
+        self.replies["sound"] = {"ok": True, "state": "volume 40%"}
+        self.replies["voice"] = {"ok": True, "speed": 1.25, "volume": 0.5}
+        said = self.server.call("sound", action="volume", percent=40)
+        self.assertIn("ok, volume 40%", str(said))
+        self.assertEqual(self.last_message()["percent"], 40)
+        self.assertIn("ok, speed 1.25, volume 0.5", str(self.server.call("voice", speed=1.25)))
 
     def test_the_daemons_refusal_is_the_tools_error(self) -> None:
         self.replies["keys"] = {"ok": False, "error": "the screen is locked"}
@@ -466,6 +474,12 @@ class Questions(unittest.TestCase):
             self.assertTrue(wants_answer(said), said)
         for said in ("Open what I saved", "Otwórz pocztę", "make sure it is on top"):
             self.assertFalse(wants_answer(said), said)
+
+    def test_only_a_bare_stop_stops(self) -> None:
+        for said in ("Stop.", "stop", "Przestań!"):
+            self.assertTrue(wants_to_stop(said), said)
+        for said in ("Stop the music", "Przestań to czytać i otwórz pocztę", "", "Don't stop"):
+            self.assertFalse(wants_to_stop(said), said)
 
 
 class Remembering(InTemporaryFolder):

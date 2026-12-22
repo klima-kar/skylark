@@ -6,7 +6,7 @@ from skylark.desktop.applications import App, find_apps
 from skylark.desktop.errors import DeskError
 from skylark.desktop.screens import Screens
 from skylark.desktop.web import Web
-from skylark.desktop.windows import ACTIONS, Window, Windows
+from skylark.desktop.windows import ACTIONS, Window, Windows, is_called
 from skylark.i18n import tr
 from skylark.matching import words
 
@@ -47,6 +47,8 @@ class WindowControl:
         if action == "move" and not monitor:
             raise DeskError("move: name a monitor")
         best, *others = self._find(query)
+        if action == "close" and query not in ("active", best["id"]) and not is_called(best, query):
+            raise DeskError(f"“{query}” is only mentioned in the title “{best['title'][:80]}”: not closed")
         after = self._windows.act(best["id"], action, self._output(monitor))
         log.info("window %s: %s (%s)", action, best["app"], monitor or "-")
         return {

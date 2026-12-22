@@ -1,2 +1,18 @@
 answer_requests = ["tell me", "read", "explain"]
 question_openings = ["what", "how", "who", "why", "where", "which", "is", "are", "does", "did"]
+stop = [
+    "stop",
+    "stop it",
+    "stop that",
+    "stop talking",
+    "cancel",
+    "cancel that",
+    "never mind",
+    "nevermind",
+    "quiet",
+    "be quiet",
+    "enough",
+    "that s enough",
+    "forget it",
+    "leave it",
+]

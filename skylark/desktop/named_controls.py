@@ -5,7 +5,7 @@ from skylark.background import in_background
 from skylark.desktop import targets
 from skylark.desktop.accessibility import Control, Controls
 from skylark.desktop.desk import Desk
-from skylark.desktop.errors import Ambiguous, Refused
+from skylark.desktop.errors import Refused
 from skylark.desktop.geometry import center
 from skylark.desktop.guard import Guard
 from skylark.desktop.pointer import BUTTONS
@@ -97,13 +97,13 @@ class NamedControls:
         if nth:
             return targets.nth_of(matching, nth)
         if len(matching) > 1:
-            raise self._ambiguous(window, matching)
+            raise self._ambiguous(matching)
         return matching[0]
 
-    def _ambiguous(self, window: Window, controls: list[Control]) -> Ambiguous:
+    def _ambiguous(self, controls: list[Control]) -> Refused:
         listed = enumerate(controls[:MOST_LISTED_MATCHES], 1)
         lines = "; ".join(f"{number}. {self._in_words(control)}" for number, control in listed)
-        return Ambiguous(f"several match: {lines}. Give a fuller name or nth", window, controls)
+        return Refused(f"several match: {lines}. Give a fuller name or nth")
 
     def _in_words(self, control: Control) -> str:
         spot = self._desk.spot(*center(control))

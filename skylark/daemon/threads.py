@@ -1,6 +1,7 @@
 import contextlib
 import json
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -24,6 +25,7 @@ SENT_CODES = (0, 2)
 SHOW_SECONDS = 20
 LIST_SECONDS = 10
 USELESS_AFTER_SECONDS = 600
+_GONE = re.compile(r"^Thread \S+ (is archived|was not found|is no longer available)", re.MULTILINE)
 
 log = logging.getLogger("skylark")
 
@@ -34,6 +36,10 @@ class SendError(Exception):
         self.reason = reason
         self.detail = detail
         self.rejected_by_t3 = rejected_by_t3
+
+
+class ThreadIsGone(SendError):
+    pass
 
 
 class Threads:
@@ -187,7 +193,8 @@ def _reply(result: Result) -> str:
     if result.returncode not in SENT_CODES:
         log.error("assistant: t3 failed: %s", result.stderr or result.stdout)
         last_line = _last_line(result)
-        raise SendError(last_line or str(result.returncode), detail=last_line, rejected_by_t3=True)
+        kind = ThreadIsGone if _GONE.search(result.stderr) else SendError
+        raise kind(last_line or str(result.returncode), detail=last_line, rejected_by_t3=True)
     return _json_object(result.stdout).get("reply") or ""
 
 

@@ -10,6 +10,7 @@ from skylark.desktop.devices import virtual_keyboard, virtual_mouse
 from skylark.desktop.errors import DeskError
 from skylark.desktop.keyboard import Keyboard
 from skylark.desktop.kwin import KWin
+from skylark.desktop.layout import Layout, Place
 from skylark.desktop.pages import Pages
 from skylark.desktop.pen import Pen
 from skylark.desktop.pointer import Pointer
@@ -30,10 +31,11 @@ class Desk:
         self,
         config: Config,
         say: Say = lambda _text, _wait: None,
-        overlay_factory: "Callable[[list[str]], OverlayClient] | None" = None,
+        overlay_factory: "Callable[[], OverlayClient] | None" = None,
     ) -> None:
         kwin = KWin()
         self.windows = Windows(kwin)
+        self._layout = Layout(self.windows)
         self._screens = Screens(config, kwin)
         self._pen = Pen(self._screens, overlay_factory)
         self._screenshots = Screenshots(self._screens, self._pen)
@@ -73,6 +75,9 @@ class Desk:
 
     def current_monitor(self) -> Monitor:
         return self._screens.current()
+
+    def screen_under_the_mouse(self) -> str:
+        return self._screens.name_under_the_mouse()
 
     def monitor_list(self) -> dict:
         return {"ok": True, "monitors": self._screens.described()}
@@ -131,6 +136,12 @@ class Desk:
 
     def open_app(self, query: str, monitor: str | None = None, new: bool = False, wait: float = 8.0) -> dict:
         return self._window_control.open_app(query, monitor, new, wait)
+
+    def layout(self) -> list[Place]:
+        return self._layout.now()
+
+    def arrange(self, places: list[Place], interrupted: Callable[[], bool]) -> list[str]:
+        return self._layout.restore(places, interrupted)
 
     def confirm(self, question: str, timeout: float = 30, detail: str = "") -> dict:
         return self._confirmation.ask(question, timeout, detail)

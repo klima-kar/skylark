@@ -18,7 +18,7 @@ from skylark import client, paths
 from skylark.daemon import transcription
 from skylark.daemon.equipment import Equipment
 from skylark.daemon.service import Daemon
-from skylark.daemon.threads import SendError
+from skylark.daemon.threads import SendError, ThreadIsGone
 from skylark.desktop.screens import Monitor
 from skylark.speech.backend import Status
 from skylark.speech.recorder import RATE
@@ -207,8 +207,8 @@ class FakeDesk:
     def overlay(self) -> FakeOverlay:
         return self.pill
 
-    def current_monitor(self) -> Monitor:
-        return MONITOR
+    def screen_under_the_mouse(self) -> str:
+        return MONITOR.name
 
     def locked(self) -> bool:
         return self.is_locked
@@ -246,6 +246,7 @@ class FakeThreads:
         self.reply = "All done."
         self.error: SendError | None = None
         self.expected: list[str] = []
+        self.gone = False
         self.answering = threading.Event()
         self.answering.set()
 
@@ -266,6 +267,8 @@ class FakeThreads:
         return self._answer()
 
     def continue_with(self, thread: str, text: str) -> str:
+        if self.gone:
+            raise ThreadIsGone("gone", detail="gone")
         self.continued.append((thread, text))
         return self._answer()
 
@@ -280,6 +283,8 @@ class FakeThreads:
 
 
 class RunningDaemon(InTemporaryFolder):
+    button_keys = 'dictate_key = "none"\nassistant_new_key = "ctrl"\nassistant_continue_key = "shift"\n'
+
     def setUp(self) -> None:
         super().setUp()
         self._move_files_to_the_temporary_folder()
@@ -294,7 +299,7 @@ class RunningDaemon(InTemporaryFolder):
 
     def write_settings(self, text: str) -> None:
         english = 'ui_language = "en"\nassistant_confirm_seconds = 0\n'
-        paths.CONFIG_FILE.write_text(english + text)
+        paths.CONFIG_FILE.write_text(english + self.button_keys + text)
 
     def ask(self, **message: Any) -> dict[str, Any]:
         replies: list[dict[str, Any]] = []

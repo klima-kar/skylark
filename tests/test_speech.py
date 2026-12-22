@@ -75,6 +75,24 @@ class Phrases(unittest.TestCase):
         self.assertFalse(detector.phrase_ended(24))
         self.assertTrue(detector.phrase_ended(25))
 
+    def test_a_single_word_ends_after_a_longer_pause(self) -> None:
+        detector = PhraseDetector(pause_seconds=0.3)
+        self.hear(detector, 0.001, 0.5)
+        self.hear(detector, 0.05, 0.3)
+        self.hear(detector, 0.001, 0.5)
+        self.assertFalse(detector.phrase_ended(1.3))
+        self.hear(detector, 0.001, 0.5)
+        self.assertTrue(detector.phrase_ended(1.8))
+
+    def test_quieter_speech_over_noise_is_not_a_lull(self) -> None:
+        detector = PhraseDetector(pause_seconds=0.3)
+        self.hear(detector, 0.01, 1)
+        self.hear(detector, 0.1, 1)
+        self.hear(detector, 0.03, 0.4)
+        self.assertFalse(detector.in_lull)
+        self.hear(detector, 0.01, 0.2)
+        self.assertTrue(detector.in_lull)
+
 
 class Recording(InTemporaryFolder):
     def record(self, code: str, on_phrase=lambda _audio, _draft: False, **options) -> recorder.Recorder:

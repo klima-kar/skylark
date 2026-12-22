@@ -1,31 +1,9 @@
-import time
-from collections import deque
 from typing import Any
 
 from skylark.config import Config
 from skylark.daemon.session import ScreenAtCommand
 
-REMEMBERED_DEEDS = 6
-DEED_MATTERS_SECONDS = 600
 SCREEN_WAIT_SECONDS = 4
-
-
-class Deeds:
-    def __init__(self) -> None:
-        self._done: deque[tuple[float, str]] = deque(maxlen=REMEMBERED_DEEDS)
-
-    def add(self, deed: str) -> None:
-        self._done.append((time.monotonic(), deed))
-
-    def note(self) -> str:
-        oldest = time.monotonic() - DEED_MATTERS_SECONDS
-        recent = [deed for at, deed in self._done if at > oldest]
-        self._done.clear()
-        if not recent:
-            return ""
-        return _note(
-            f"a moment ago, on spoken commands, this was already done without you: {'; '.join(recent)}"
-        )
 
 
 def screen_note(screen: ScreenAtCommand | None) -> str:

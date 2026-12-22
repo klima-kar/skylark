@@ -1,13 +1,13 @@
 import contextlib
 from typing import Any
 
-from skylark.assistant.tools import hands, keeping, monitors, pages, screen, talk, windows
+from skylark.assistant.tools import hands, keeping, monitors, pages, screen, sound, talk, windows
 from skylark.assistant.tools.exchange import ToolError
 from skylark.assistant.tools.tool import Tool
 
 __all__ = ["TOOLS", "ToolError", "definitions"]
 
-_SUBJECTS = (screen, pages, windows, hands, keeping, talk)
+_SUBJECTS = (screen, pages, windows, hands, sound, keeping, talk)
 
 TOOLS = {
     member.name: member

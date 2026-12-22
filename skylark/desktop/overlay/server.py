@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import QApplication
 
 from skylark.desktop.overlay.catalog import create_items
 from skylark.desktop.overlay.fields import Fields, RequestError
-from skylark.desktop.overlay.protocol import SCREENS_VARIABLE, Message
+from skylark.desktop.overlay.protocol import Message
 from skylark.desktop.overlay.scene import Group, Scene
 from skylark.desktop.overlay.stage import Stage
 
@@ -32,8 +32,7 @@ def run() -> NoReturn:
     application = QApplication(sys.argv[:1])
     application.setApplicationName("skylark-overlay")
     application.setQuitOnLastWindowClosed(False)
-    wanted = [name for name in os.environ.get(SCREENS_VARIABLE, "").split(",") if name]
-    server = Server(application, wanted)
+    server = Server(application)
     server.start()
     _exit_without_waiting_for_reader(application.exec())
 
@@ -47,11 +46,11 @@ def _exit_without_waiting_for_reader(code: int) -> NoReturn:
 
 
 class Server(QObject):
-    def __init__(self, application: QApplication, wanted_screens: list[str]) -> None:
+    def __init__(self, application: QApplication) -> None:
         super().__init__()
         self._application = application
         self._scene = Scene()
-        self._stage = Stage(application, wanted_screens, self._scene)
+        self._stage = Stage(application, self._scene)
         self._group_numbers = itertools.count(1)
         self._animation = QTimer(self)
         self._animation.setInterval(FRAME_MILLISECONDS)

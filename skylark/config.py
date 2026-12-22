@@ -69,10 +69,10 @@ class Config:
     assistant_prompt: str = ""
     assistant_vocabulary: list[str] = field(default_factory=list)
     assistant_confirm_seconds: float = 0
-    assistant_new_key: str = "ctrl"
-    assistant_continue_key: str = "shift"
+    dictate_key: str = "ctrl"
+    assistant_new_key: str = "shift"
+    assistant_continue_key: str = "none"
     t3_cli: str = ""
-    quick_commands: bool = True
 
     browser: str = "auto"
     browser_history: bool = True

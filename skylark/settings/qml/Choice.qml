@@ -28,7 +28,7 @@ Templates.ComboBox {
     valueRole: "id"
     Component.onCompleted: showValue()
     onValueChanged: showValue()
-    onOptionsChanged: showValue()
+    onModelChanged: Qt.callLater(showValue)
     onActivated: index => pick(index)
 
     background: Rectangle {

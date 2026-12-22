@@ -8,10 +8,10 @@ from skylark.brand import NAME
 from skylark.config import Config
 from skylark.daemon import notifications
 from skylark.daemon.feedback import Feedback
-from skylark.daemon.notes import Deeds, screen_note, voice_note
+from skylark.daemon.notes import screen_note, voice_note
 from skylark.daemon.replies import Replies
 from skylark.daemon.session import Mode, Session
-from skylark.daemon.threads import SendError, Threads
+from skylark.daemon.threads import SendError, ThreadIsGone, Threads
 from skylark.i18n import tr
 from skylark.voice.speech_text import first_paragraph
 
@@ -27,7 +27,6 @@ class Conversation:
         threads: Threads,
         turns: Turns,
         replies: Replies,
-        deeds: Deeds,
         feedback: Feedback,
         user_is_speaking: Callable[[], bool],
     ) -> None:
@@ -35,7 +34,6 @@ class Conversation:
         self._threads = threads
         self._turns = turns
         self._replies = replies
-        self._deeds = deeds
         self._hud = feedback.hud
         self._voice = feedback.voice
         self._chimes = feedback.chimes
@@ -44,7 +42,7 @@ class Conversation:
 
     def send(self, session: Session) -> None:
         self._hud.show(tr("Thinking…"), session.text)
-        notes = self._deeds.note() + screen_note(session.screen) + voice_note(self._settings)
+        notes = screen_note(session.screen) + voice_note(self._settings)
         turn = self._turns.start(session.text, session.text + notes)
         pill_shows_the_end = False
         try:
@@ -66,7 +64,7 @@ class Conversation:
             self._notify(tr("{error}. The assistant needs T3 Code.", error=error))
             self._show_failure(str(error))
             return True
-        thread = self._thread_for(session)
+        thread = self._threads.last() if session.mode is Mode.CONTINUE else None
         if not self._agreed_to_send(turn.prompt, thread):
             return False
         self._chimes.play("sent")
@@ -79,14 +77,6 @@ class Conversation:
         seconds, manner = time.monotonic() - started, "spoken" if turn.spoke else "silent"
         log.info("assistant: turn done in %.2f s (%d chars, %s)", seconds, len(reply), manner)
         return self._show_end(turn, reply, session.text)
-
-    def _thread_for(self, session: Session) -> str | None:
-        if session.mode is not Mode.CONTINUE:
-            return None
-        thread = self._threads.last()
-        if thread is None:
-            self._notify(tr("There is no conversation yet: starting a new one"))
-        return thread
 
     def _agreed_to_send(self, message: str, thread: str | None) -> bool:
         seconds = self._settings.assistant_confirm_seconds
@@ -102,7 +92,12 @@ class Conversation:
         return False
 
     def _deliver(self, message: str, thread: str | None) -> str:
-        return self._threads.continue_with(thread, message) if thread else self._threads.start(message)
+        if thread:
+            try:
+                return self._threads.continue_with(thread, message)
+            except ThreadIsGone as gone:
+                log.info("assistant: a new thread, because: %s", gone)
+        return self._threads.start(message)
 
     def _report_unsent(self, error: SendError) -> None:
         self._notify(tr("Could not send: {error}", error=error.reason))

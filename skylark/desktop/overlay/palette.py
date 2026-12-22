@@ -15,7 +15,6 @@ COLOR_NAMES = {
 }
 MARK_COLOR = "#ff5a3c"
 ASSISTANT_COLOR = "violet"
-TAG_COLOR = "yellow"
 
 BRIGHT_TEXT = QColor(246, 246, 250)
 FAINT_TEXT = QColor(180, 180, 194)

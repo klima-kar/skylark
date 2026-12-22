@@ -68,18 +68,6 @@ def without_repeats(controls: list[Control]) -> list[Control]:
     return distinct
 
 
-def without_rows_that_have_a_button(controls: list[Control]) -> list[Control]:
-    return [control for control in controls if not _is_row_with_a_button(control, controls)]
-
-
-def in_reading_order(controls: list[Control]) -> list[Control]:
-    def line_then_column(control: Control) -> tuple[int, float]:
-        _, middle = center(control)
-        return round(middle / LINE_HEIGHT), control["x"]
-
-    return sorted(controls, key=line_then_column)
-
-
 def not_found(name: str, title: str, controls: list[Control]) -> Refused:
     some = ", ".join(f"“{control['name'][:40]}”" for control in controls[:25] if control["name"])
     text = tr(

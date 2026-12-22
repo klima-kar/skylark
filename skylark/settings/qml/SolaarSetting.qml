@@ -12,7 +12,7 @@ Setting {
             return qsTr("You hold “%1” and speak.").arg(mouseButton.connected);
         if (canChoose)
             return qsTr("The button stops doing what it did until now.");
-        return qsTr("A button that also works with Ctrl or Shift held. It dictates without a shortcut.");
+        return qsTr("A button that also works with Ctrl or Shift held.");
     }
 
     title: qsTr("Logitech through Solaar")

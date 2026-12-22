@@ -130,8 +130,76 @@ class Dictating(RunningDaemon):
         self.assertSoon(self.history)
         self.assertEqual((self.desk.answers, self.typer.typed), (["Yes."], []))
 
+    def test_nothing_is_recorded_on_a_locked_screen(self):
+        self.desk.is_locked = True
+        self.ask(cmd="press")
+        self.assertSoon(lambda: "cancel" in self.sounds.played)
+        self.assertFalse(self.ask(cmd="status")["recording"])
+
+
+class TheButtonByDefault(RunningDaemon):
+    button_keys = ""
+
+    def test_alone_it_goes_on_in_the_same_thread(self):
+        self.speak("Compare these laptops.")
+        self.assertSoon(lambda: self.threads.started)
+        self.assertSoon(lambda: self.threads.last())
+        self.speak("And their batteries.")
+        self.assertSoon(lambda: self.threads.continued)
+        self.assertEqual((self.threads.expected, self.typer.typed), (["continue", "continue"], []))
+
+    def test_with_shift_it_starts_a_new_thread(self):
+        self.modifiers.keys = {"shift"}
+        self.speak("Compare these laptops.")
+        self.assertSoon(lambda: self.threads.started)
+        self.assertEqual(self.threads.expected, ["new"])
+
+    def test_with_ctrl_it_types_once_the_key_is_let_go(self):
+        self.modifiers.keys = {"ctrl"}
+        self.backend.hears = "Hello."
+        self.ask(cmd="press")
+        self.assertSoon(lambda: self.microphone.on_phrase)
+        self.assertFalse(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32), None))
+        self.ask(cmd="release")
+        self.assertSoon(lambda: self.backend.for_assistant)
+        self.assertEqual(self.typer.typed, [])
+        self.modifiers.keys = set()
+        self.assertSoon(lambda: self.typer.typed == ["Hello. "])
+        self.assertEqual(self.threads.started, [])
+
+    def test_ctrl_pressed_a_moment_after_the_button_still_counts(self):
+        self.backend.hears = "Hello."
+        self.ask(cmd="press")
+        self.assertSoon(lambda: self.ask(cmd="status")["recording"])
+        self.modifiers.keys = {"ctrl"}
+        self.ask(cmd="release")
+        self.modifiers.keys = set()
+        self.assertSoon(lambda: self.typer.typed == ["Hello. "])
+
+    def test_without_the_assistant_it_dictates(self):
+        self.write_settings("assistant_enabled = false\n")
+        self.ask(cmd="reload")
+        self.speak("Hello.")
+        self.assertSoon(lambda: self.typer.typed == ["Hello. "])
+
 
 class Commanding(RunningDaemon):
+    def test_a_thread_that_is_gone_is_replaced(self):
+        self.modifiers.keys = {"ctrl"}
+        self.speak("Compare these laptops.")
+        self.assertSoon(lambda: self.threads.last())
+        self.threads.gone = True
+        self.modifiers.keys = {"shift"}
+        self.speak("And their batteries.")
+        self.assertSoon(lambda: len(self.threads.started) == 2)
+
+    def test_a_locked_screen_takes_no_commands(self):
+        self.desk.is_locked = True
+        with self.assertLogs("skylark", "INFO"):
+            self.ask(cmd="ask", text="What time is it?")
+            self.assertSoon(lambda: "cancel" in self.sounds.played)
+        self.assertEqual(self.threads.started, [])
+
     def test_a_new_thread_then_the_same_one(self):
         self.modifiers.keys = {"ctrl"}
         self.speak("Compare these two laptops.")
@@ -154,20 +222,19 @@ class Commanding(RunningDaemon):
         self.ask(cmd="ask", text="How much space is left on the disk of the server?")
         self.assertSoon(lambda: self.speaker.said == ["Forty-two gigabytes."])
 
-    def test_a_simple_command_needs_no_model(self):
-        self.ask(cmd="ask", text="what time is it")
-        self.assertSoon(lambda: self.speaker.said)
-        self.assertRegex(self.speaker.said[0], r"^It is \d\d:\d\d\.$")
-        self.assertEqual(self.threads.started, [])
+    def test_every_command_goes_to_the_assistant(self):
+        for number, words in enumerate(("What time is it?", "Louder.", "Close the window."), 1):
+            self.ask(cmd="ask", text=words)
+            self.assertSoon(lambda number=number: len(self.threads.started) == number)
 
-    def test_the_assistant_learns_what_was_done_without_it(self):
-        steps = [{"action": "open_url", "url": "https://kde.org"}]
-        self.ask(cmd="routine", op="save", name="Morning", steps=steps)
-        self.ask(cmd="ask", text="morning")
-        self.assertSoon(lambda: "Morning: done" in self.desk.pill.shown)
+    def test_a_bare_stop_waits_for_nobody(self):
+        self.threads.answering.clear()
         self.ask(cmd="ask", text="Compare these two laptops.")
         self.assertSoon(lambda: self.threads.started)
-        self.assertIn("already done without you: ran the routine “Morning”]", self.threads.started[0])
+        self.ask(cmd="ask", text="Stop!")
+        self.assertSoon(lambda: self.daemon._assistant.turns.running() is None)
+        self.threads.answering.set()
+        self.assertEqual(len(self.threads.started), 1)
 
     def test_a_message_t3_refused(self):
         self.threads.error = threads.SendError("no such model", detail="no such model", rejected_by_t3=True)

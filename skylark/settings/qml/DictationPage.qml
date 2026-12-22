@@ -4,11 +4,6 @@ Page {
     id: page
 
     readonly property bool assistantHasMouseButton: settings.values.assistant_enabled && !!mouseButton.connected
-    readonly property var modifiers: [
-        { id: "ctrl", label: "Ctrl" },
-        { id: "shift", label: "Shift" },
-        { id: "alt", label: "Alt" }
-    ]
 
     function duration(seconds) {
         if (seconds < 60)
@@ -76,19 +71,23 @@ Page {
             visible: mouseButton.usesSolaar
         }
 
-        SegmentsSetting {
-            visible: page.assistantHasMouseButton
-            name: "assistant_new_key"
-            title: qsTr("New command for the assistant")
-            note: qsTr("This key held together with the mouse button.")
-            options: page.modifiers
-        }
-
-        SegmentsSetting {
+        ButtonKeySetting {
             visible: page.assistantHasMouseButton
             name: "assistant_continue_key"
             title: qsTr("Go on")
-            options: page.modifiers
+            note: qsTr("The mouse button alone, or together with this key.")
+        }
+
+        ButtonKeySetting {
+            visible: page.assistantHasMouseButton
+            name: "assistant_new_key"
+            title: qsTr("New command for the assistant")
+        }
+
+        ButtonKeySetting {
+            visible: page.assistantHasMouseButton
+            name: "dictate_key"
+            title: qsTr("Dictate")
         }
     }
 

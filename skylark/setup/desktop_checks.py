@@ -112,7 +112,7 @@ def _mouse_button(config: Config) -> Iterator[Check]:
             tr("Ctrl and Shift with the mouse button"),
             modifiers.readable(),
             problem=tr(
-                "The keyboard cannot be read, so the mouse button only dictates. "
+                "The keyboard cannot be read, so Ctrl and Shift do not change what the mouse button does. "
                 "Give the assistant shortcuts of its own, "
                 "or allow reading the keyboard (every program of yours can then read the keys)."
             ),

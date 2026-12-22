@@ -36,7 +36,6 @@ VALID = {
     "svg": {**RECTANGLE, "svg": '<circle cx="50" cy="50" r="40" fill="red"/>', "view": [100, 100]},
     "cursor": {"x": 100, "y": 100},
     "status": {"text": "Listening", "sub": "to you", "busy": True},
-    "tags": {"tags": [[100, 100, "1"], [900, 200, "2"]]},
 }
 INVALID = {
     "missing 'x'": {"type": "circle", "y": 1},
@@ -52,7 +51,6 @@ INVALID = {
     "arrow: too short": {"type": "arrow", "x1": 1, "y1": 1, "x2": 2, "y2": 2},
     "svg: not valid SVG": {"type": "svg", **RECTANGLE, "svg": "<g"},
     "svg: DOCTYPE and CDATA are not allowed": {"type": "svg", **RECTANGLE, "svg": "<!DOCTYPE svg>"},
-    "tags: each one is [x, y, text]": {"type": "tags", "tags": [[1, 2]]},
     "unknown type 'star'": {"type": "star"},
 }
 

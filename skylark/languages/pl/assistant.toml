@@ -1,2 +1,19 @@
 answer_requests = ["powiedz", "przeczytaj", "opowiedz", "wyjaśnij", "wytłumacz"]
 question_openings = []
+stop = [
+    "stop",
+    "stój",
+    "przestań",
+    "przestań mówić",
+    "zatrzymaj się",
+    "przerwij",
+    "przerwij to",
+    "anuluj",
+    "anuluj to",
+    "wystarczy",
+    "cicho",
+    "cisza",
+    "nieważne",
+    "daj spokój",
+    "zostaw to",
+]

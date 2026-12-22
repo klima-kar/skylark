@@ -132,5 +132,11 @@ def _summary(steps: list[Any]) -> str:
 
 
 def _telling_part(step: dict[str, Any]) -> str:
+    if windows := step.get("windows"):
+        return " · ".join(dict.fromkeys(_short_name(window["app"]) for window in windows))
     values = (step.get(name) for name in TELLING_PARTS_OF_A_STEP)
     return next((str(value) for value in values if value not in (None, "")), "")
+
+
+def _short_name(app: str) -> str:
+    return app.rsplit(".", 1)[-1].capitalize()

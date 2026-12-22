@@ -9,15 +9,13 @@ from skylark.config import Config
 from skylark.desktop import pointer
 from skylark.desktop.accessibility import Control, Controls, ControlsError
 from skylark.desktop.desk import Desk
-from skylark.desktop.errors import Ambiguous, DeskError, Refused
+from skylark.desktop.errors import DeskError, Refused
 from skylark.desktop.guard import Guard
 from skylark.desktop.named_controls import NamedControls
-from skylark.desktop.numbers import Numbers
-from skylark.desktop.windows import Window
 from skylark.i18n import tr
 from skylark.input.typer import Typer
 
-__all__ = ["Ambiguous", "Hands", "Refused"]
+__all__ = ["Hands", "Refused"]
 
 log = logging.getLogger("skylark.hands")
 
@@ -57,7 +55,6 @@ class Hands:
         self._busy = busy
         self._guard = Guard(desk, controls, said)
         self._named_controls = NamedControls(desk, controls, self._guard)
-        self._numbers = Numbers(desk, self._named_controls)
         self._stops = 0
         self._one_batch_at_a_time = threading.Lock()
         self._steps: dict[str, Callable[[Step, _Batch], str | None]] = {
@@ -103,19 +100,6 @@ class Hands:
         by_user: bool = False,
     ) -> Control:
         return self._named_controls.click(name, window, role, nth, button, by_user)
-
-    @property
-    def numbers_shown(self) -> bool:
-        return self._numbers.shown
-
-    def show_numbers(self, window: Window | None = None, controls: list[Control] | None = None) -> int:
-        return self._numbers.show(window, controls)
-
-    def click_number(self, number: int) -> Control:
-        return self._numbers.click(number)
-
-    def hide_numbers(self) -> None:
-        self._numbers.hide()
 
     def _do(self, step: Step, batch: _Batch) -> None:
         action = str(step.get("action") or "")

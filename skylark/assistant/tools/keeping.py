@@ -33,11 +33,12 @@ def remember(text: str, forget: bool) -> str:
         "{action: open_app, app, monitor, then: maximize|fullscreen|left_half|right_half}, "
         "{action: window, window, do, monitor}, {action: open_url, url}, {action: find_page, query}, "
         "{action: volume, level}, {action: say, text}, {action: keys, combo}, {action: type, text}, "
-        "{action: click_on, name, window}, {action: wait, seconds}",
+        "{action: click_on, name, window}, {action: wait, seconds}, "
+        "{action: arrange, windows}: keep it as from_windows saved it",
         default=[],
         item=AnyObject(),
     ),
-    from_windows=Flag("save: start with the applications open now and their monitors.", default=False),
+    from_windows=Flag("save: start with the windows open now, each in its place.", default=False),
 )
 def routine(op: str, name: str | None, steps: list[dict[str, Any]], from_windows: bool) -> str:
     if op != "list" and not name:

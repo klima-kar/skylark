@@ -59,12 +59,6 @@ Page {
         title: qsTr("Behaviour")
 
         ToggleSetting {
-            name: "quick_commands"
-            title: qsTr("Simple commands at once")
-            note: qsTr("“Scroll down”, “close the window”, “quieter” are done by the program itself, without waiting for the model.")
-        }
-
-        ToggleSetting {
             name: "hud"
             title: qsTr("Bar at the top of the screen")
             note: qsTr("Shows what it heard and what it is doing.")

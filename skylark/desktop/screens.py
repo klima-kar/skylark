@@ -67,6 +67,7 @@ class Screens:
         self._kwin = kwin
         self.monitors: dict[str, Monitor] = {}
         self.desktop = Bounds(0, 0, 1, 1)
+        self._connected: list[Monitor] = []
         self.read()
         if application := QGuiApplication.instance():
             for changed in (
@@ -76,12 +77,8 @@ class Screens:
             ):
                 changed.connect(lambda *_: self.read())
 
-    @property
-    def names(self) -> list[str]:
-        return [monitor.name for monitor in self.monitors.values()]
-
     def read(self) -> None:
-        connected = _connected_monitors()
+        self._connected = connected = _connected_monitors()
         shared = [monitor for monitor in connected if monitor.name in self._config.desk_screens]
         if self._config.desk_screens and connected and not shared:
             log.warning("none of desk_screens %s is connected: using all", self._config.desk_screens)
@@ -108,6 +105,13 @@ class Screens:
         if not self.monitors:
             raise DeskError(tr("no monitors"))
         return next(iter(self.monitors.values()))
+
+    def name_under_the_mouse(self) -> str:
+        position = self.cursor()
+        for monitor in self._connected:
+            if position and monitor.contains(*position):
+                return monitor.name
+        return self.current().name
 
     def cursor(self) -> tuple[int, int] | None:
         return self._kwin.cursor()

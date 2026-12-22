@@ -7,7 +7,6 @@ from skylark.daemon.messages import Message, Reply, failure, text
 from skylark.desktop.desk import Desk, DeskError
 from skylark.desktop.hands import Hands
 from skylark.desktop.kwin import KWinError
-from skylark.desktop.windows import Window
 from skylark.i18n import tr
 
 Step = dict[str, Any]
@@ -39,6 +38,7 @@ class RoutinePlayer:
             "find_page": self._open_page,
             "volume": self._change_volume,
             "say": self._say,
+            "arrange": self._arrange_all,
         } | dict.fromkeys(HAND_STEPS, self._use_hands)
 
     @property
@@ -79,6 +79,11 @@ class RoutinePlayer:
     def _arrange_window(self, step: Step) -> None:
         self._desk.window(text(step, "window", "active"), text(step, "do", "focus"), step.get("monitor"))
 
+    def _arrange_all(self, step: Step) -> str | None:
+        stops = self._stops
+        missing = self._desk.arrange(step.get("windows") or [], lambda: self._stops != stops)
+        return tr("{name} has not shown up yet", name=", ".join(missing)) if missing else None
+
     def _open_page(self, step: Step) -> str | None:
         if self._desk.find_page(text(step, "query"), open_best=True).get("opened"):
             return None
@@ -114,7 +119,7 @@ class RoutineRequests:
                 return self._delete(name)
             case "save":
                 own_steps = list(message.get("steps") or [])
-                from_windows = self._open_windows_as_steps() if message.get("from_windows") else []
+                from_windows = [self._open_windows()] if message.get("from_windows") else []
                 return self._save(name, [*from_windows, *own_steps])
             case _:
                 return failure(f"unknown operation: {operation}")
@@ -141,19 +146,5 @@ class RoutineRequests:
             return failure(f"unknown steps: {unknown}; possible: {', '.join(possible)}")
         return {"ok": True, "replaced": self._routines.save(name, steps), "steps": steps}
 
-    def _open_windows_as_steps(self) -> list[Step]:
-        lowest_first = reversed(self._desk.windows.list())
-        by_app: dict[str, Step] = {}
-        for window in lowest_first:
-            if window["app"] and not window["minimized"]:
-                by_app.setdefault(window["app"], self._step_to_reopen(window))
-        return list(by_app.values())
-
-    def _step_to_reopen(self, window: Window) -> Step:
-        step = {"action": "open_app", "app": window["app"]}
-        monitors = self._desk.monitors.values()
-        if monitor := next((monitor for monitor in monitors if monitor.name == window["screen"]), None):
-            step["monitor"] = monitor.alias
-        if window["fullscreen"] or window["maximized"]:
-            step["then"] = "fullscreen" if window["fullscreen"] else "maximize"
-        return step
+    def _open_windows(self) -> Step:
+        return {"action": "arrange", "windows": self._desk.layout()}
