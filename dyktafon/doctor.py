@@ -12,12 +12,18 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import config, gpu, t3
+from . import config, gpu, layout, t3
+from .i18n import tr
 
 RPMS = ("python3-pyqt6", "python3-evdev", "python3-numpy", "python3-pillow", "python3-gobject", "at-spi2-core",
         "qt6-qtdeclarative", "layer-shell-qt", "pipewire-utils", "wl-clipboard", "libnotify")
 # command, package: any build of these will do.
 COMMANDS = (("uv", "uv"), ("ffmpeg", "ffmpeg-free"), ("yt-dlp", "yt-dlp"))
+
+
+# What a keyboard layout needs besides a–z to write a language.
+LETTERS = {"pl": "ąćęłńóśźż", "de": "äöüß", "cs": "áčďéěíňóřšťúůýž", "es": "áéíñóúü¿¡", "fr": "àâçéèêëîïôùû", "it": "àèéìòù",
+           "uk": "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя"}
 
 
 @dataclass
@@ -41,8 +47,8 @@ def _session() -> Iterator[Check]:
     kde = "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "") or bool(_run("pgrep", "-x", "kwin_wayland"))
     wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY")) or bool(
         _run("pgrep", "-x", "kwin_wayland"))
-    yield Check("core", "KDE Plasma na Waylandzie", "ok" if kde and wayland else "fail",
-                "" if kde and wayland else "Okna, zrzuty i nakładki działają tylko w KWin na Waylandzie.")
+    yield Check("core", tr("KDE Plasma on Wayland"), "ok" if kde and wayland else "fail",
+                "" if kde and wayland else tr("Windows, screenshots and overlays work only in KWin on Wayland."))
 
 
 def missing_packages() -> list[str]:
@@ -53,28 +59,24 @@ def missing_packages() -> list[str]:
 
 def _packages() -> Iterator[Check]:
     if not shutil.which("rpm"):
-        yield Check("core", "Pakiety systemowe", "warn", f"To nie Fedora: sprawdź sam odpowiedniki {', '.join(RPMS)}.")
+        yield Check("core", tr("System packages"), "warn", tr("Not Fedora: check for the counterparts of {names} yourself.", names=', '.join(RPMS)))
         return
     missing = missing_packages()
-    yield Check("core", "Pakiety systemowe", "fail" if missing else "ok", f"Brakuje: {', '.join(missing)}" if missing else "",
+    yield Check("core", tr("System packages"), "fail" if missing else "ok", tr("Missing: {names}", names=', '.join(missing)) if missing else "",
                 "./install.sh --system" if missing else "")
 
 
-def _typing() -> Iterator[Check]:
+def _typing(cfg: config.Config) -> Iterator[Check]:
     ok = os.access("/dev/uinput", os.W_OK)
-    yield Check("core", "Pisanie i klikanie (/dev/uinput)", "ok" if ok else "fail",
-                "" if ok else "Bez dostępu tekst się nie wpisze.",
+    yield Check("core", tr("Typing and clicking (/dev/uinput)"), "ok" if ok else "fail",
+                "" if ok else tr("Without access no text can be typed."),
                 "" if ok else "./install.sh --system")
-    layouts = (_run("kreadconfig6", "--file", "kxkbrc", "--group", "Layout", "--key", "LayoutList") or "").split(",")
-    if layouts == [""]:  # KDE was never told: the system's layout
-        layouts = [line.split(":", 1)[1].strip().split(",")[0] for line in (_run("localectl", "status") or "").splitlines()
-                   if "X11 Layout" in line] or [""]
-    if layouts != [""]:
-        ok = layouts[0] == "pl"
-        yield Check("core", "Układ klawiatury", "ok" if ok else "warn",
-                    "" if ok else f"Pierwszy układ to „{layouts[0]}”. Tekst idzie układem polskim (programisty): w innym "
-                                  "litery z ogonkami i część znaków wyjdą źle.",
-                    "" if ok else "Ustawienia systemowe → Klawiatura → Układy: dodaj polski i ustaw go jako pierwszy")
+    name, variant = layout.current()
+    missing = [c for c in LETTERS.get(cfg.user_language, "") if c not in (layout.keys(name, variant) or layout.keys("us"))]
+    yield Check("core", tr("Keyboard layout"), "warn" if missing else "ok",
+                tr("The layout “{layout}” has no {letters}: these come out without their accents, or not at all.", layout=name,
+                   letters=" ".join(missing)) if missing else name,
+                tr("System Settings → Keyboard → Layouts: add a layout of your language and put it first") if missing else "")
 
 
 def _trigger(cfg: config.Config) -> Iterator[Check]:
@@ -85,10 +87,10 @@ def _trigger(cfg: config.Config) -> Iterator[Check]:
     except OSError:
         mouse = False
     if not keys_ and not mouse:
-        yield Check("core", "Jak zacząć mówić", "fail", "Nie ma ani skrótu klawiszowego, ani przycisku myszy.",
+        yield Check("core", tr("How to start talking"), "fail", tr("There is neither a keyboard shortcut nor a mouse button."),
                     "dyktafon set shortcut_dictate 'Meta+Alt+Space'")
         return
-    yield Check("core", "Jak zacząć mówić", "ok", " · ".join([*(["przycisk myszy (Solaar)"] if mouse else []), *keys_]))
+    yield Check("core", tr("How to start talking"), "ok", " · ".join([*([tr("mouse button (Solaar)")] if mouse else []), *keys_]))
     if mouse and cfg.assistant_enabled and not (cfg.shortcut_new and cfg.shortcut_continue):
         from evdev import ecodes, list_devices, InputDevice
 
@@ -102,38 +104,38 @@ def _trigger(cfg: config.Config) -> Iterator[Check]:
             return with_ctrl
 
         ok = any(is_keyboard(p) for p in list_devices())
-        yield Check("assistant", "Ctrl i Shift z przyciskiem myszy", "ok" if ok else "warn",
-                    "" if ok else "Nie widzę klawiatury, więc przycisk myszy tylko dyktuje. Ustaw osobne skróty dla asystenta "
-                                  "albo dopuść odczyt klawiatury (każdy Twój program będzie mógł wtedy czytać klawisze).",
+        yield Check("assistant", tr("Ctrl and Shift with the mouse button"), "ok" if ok else "warn",
+                    "" if ok else tr("The keyboard cannot be read, so the mouse button only dictates. Give the assistant shortcuts of its own, "
+                                  "or allow reading the keyboard (every program of yours can then read the keys)."),
                     "" if ok else "dyktafon set shortcut_new 'Meta+Alt+N'; dyktafon set shortcut_continue 'Meta+Alt+M'")
 
 
 def _whisper(cfg: config.Config) -> Iterator[Check]:
     python = Path(cfg.cpu_python).expanduser()
     ok = python.exists()
-    yield Check("core", "Whisper na procesorze", "ok" if ok else "fail", "" if ok else f"Brak {python}", "" if ok else "./install.sh")
+    yield Check("core", tr("Whisper on the processor"), "ok" if ok else "fail", "" if ok else tr("Missing: {names}", names=python), "" if ok else "./install.sh")
     have = cfg.model_path(cfg.cpu_model) is not None
-    yield Check("core", f"Model {cfg.cpu_model}", "ok" if have else "fail", "" if have else f"Nie ma go w {cfg.models_dir}",
+    yield Check("core", tr("Model {name}", name=cfg.cpu_model), "ok" if have else "fail", "" if have else tr("It is not in {folder}", folder=cfg.models_dir),
                 "" if have else f"dyktafon fetch whisper {cfg.cpu_model}")
     if cfg.mode == "cpu":
         return
     how = gpu.runtime(cfg.gpu_runtime)
     if how is None:
-        yield Check("gpu", "Whisper na karcie graficznej", "warn", "Nie ma karty AMD z ROCm ani NVIDIA: zostaje procesor (~4 s na zdanie).")
+        yield Check("gpu", tr("Whisper on the graphics card"), "warn", tr("No AMD card with ROCm and no NVIDIA card: the processor does it (~4 s a sentence)."))
         return
     if how == "podman":
         ready = gpu.image_exists(cfg.image)
-        what = f"obrazu {cfg.image}"
+        what = tr("the image {image}", image=cfg.image)
     else:
         ready = gpu.cuda_env(python) is not None
-        what = "bibliotek CUDA"
+        what = tr("the CUDA libraries")
     vram = gpu.vram_gb()
     size = f"{vram[1]:.0f} GB VRAM" if vram else ""
-    yield Check("gpu", "Whisper na karcie graficznej", "ok" if ready else "warn",
-                size if ready else f"Karta jest ({size or 'NVIDIA'}), ale brakuje {what}: zostaje procesor.", "" if ready else "./install.sh --gpu")
+    yield Check("gpu", tr("Whisper on the graphics card"), "ok" if ready else "warn",
+                size if ready else tr("There is a card ({card}), but it lacks {what}: the processor does it.", card=size or 'NVIDIA', what=what), "" if ready else "./install.sh --gpu")
     for name in dict.fromkeys([cfg.gpu_model, cfg.gpu_fallback_model]):
         if ready and name and cfg.model_path(name) is None:
-            yield Check("gpu", f"Model {name}", "warn", "Nie jest pobrany.", f"dyktafon fetch whisper {name}")
+            yield Check("gpu", tr("Model {name}", name=name), "warn", tr("Not downloaded."), f"dyktafon fetch whisper {name}")
 
 
 def _voice(cfg: config.Config) -> Iterator[Check]:
@@ -141,11 +143,11 @@ def _voice(cfg: config.Config) -> Iterator[Check]:
         return
     python = Path(cfg.tts_python).expanduser()
     if not python.exists():
-        yield Check("assistant", "Głos asystenta", "warn", "Brak Pipera: asystent będzie tylko pisał.", "./install.sh")
+        yield Check("assistant", tr("The assistant's voice"), "warn", tr("Piper is missing: the assistant will only write."), "./install.sh")
     elif not cfg.voice_path.exists():
-        yield Check("assistant", "Głos asystenta", "warn", f"Brak głosu {cfg.voice_path.stem}.", f"dyktafon fetch voice {cfg.voice_path.stem}")
+        yield Check("assistant", tr("The assistant's voice"), "warn", tr("The voice {name} is missing.", name=cfg.voice_path.stem), f"dyktafon fetch voice {cfg.voice_path.stem}")
     else:
-        yield Check("assistant", "Głos asystenta", "ok", cfg.voice_path.stem)
+        yield Check("assistant", tr("The assistant's voice"), "ok", cfg.voice_path.stem)
 
 
 def _assistant(cfg: config.Config) -> Iterator[Check]:
@@ -153,33 +155,33 @@ def _assistant(cfg: config.Config) -> Iterator[Check]:
         return
     cmd = t3.cli(cfg)
     if not cmd:
-        yield Check("assistant", "T3 Code", "warn", "Nie ma polecenia t3: dyktowanie działa, asystent nie.",
-                    "Zainstaluj T3 Code (https://t3.codes), zaloguj dostawcę i uruchom ./install.sh")
+        yield Check("assistant", "T3 Code", "warn", tr("No t3 command: dictation works, the assistant does not."),
+                    tr("Install T3 Code (https://t3.codes), sign a provider in and run ./install.sh"))
         return
     project = Path(cfg.assistant_project).expanduser()
     if not (project / "CLAUDE.md").exists():
-        yield Check("assistant", "Projekt asystenta", "fail", f"{project} to nie folder asystent/ z tego repo.",
+        yield Check("assistant", tr("The assistant's project"), "fail", tr("{folder} is not the asystent/ folder of this repo.", folder=project),
                     f"dyktafon set assistant_project {config.REPO / 'asystent'}")
     else:
         known = _run(cmd, "thread", "list", "--json", "--project", str(project), timeout=20)
-        yield Check("assistant", "Projekt asystenta w T3 Code", "ok" if known is not None else "warn",
-                    str(project) if known is not None else "T3 Code nie działa albo nie zna projektu.",
-                    "" if known is not None else f"Uruchom T3 Code, potem: {cmd} project add --title 'Asystent głosowy' {project}")
+        yield Check("assistant", tr("The assistant's project in T3 Code"), "ok" if known is not None else "warn",
+                    str(project) if known is not None else tr("T3 Code is not running or does not know the project."),
+                    "" if known is not None else tr("Start T3 Code, then: {command}", command=f"{cmd} project add --title '{tr('Voice assistant')}' {project}"))
     found = t3.providers()
     provider = next((p for p in found if p["id"] == cfg.assistant_provider), None)
     if not found:
-        yield Check("assistant", "Dostawca i model", "warn", "Nie umiem odczytać listy z T3 Code; wpisane nazwy pójdą bez sprawdzenia.")
+        yield Check("assistant", tr("Provider and model"), "warn", tr("T3 Code's list cannot be read; the names entered go out unchecked."))
         provider = {"label": cfg.assistant_provider, "hooks": cfg.assistant_provider in t3.HOOKED}
     elif provider is None or not provider["ready"]:
-        yield Check("assistant", "Dostawca", "fail", f"{cfg.assistant_provider} jest w T3 Code wyłączony albo niezalogowany. "
-                    f"Gotowe: {', '.join(p['id'] for p in found if p['ready']) or 'żaden'}.",
-                    "dyktafon settings → Asystent, albo zaloguj go w T3 Code (Settings → Providers)")
+        yield Check("assistant", tr("Provider"), "fail", tr("{provider} is switched off or not signed in in T3 Code. Ready: {names}.", provider=cfg.assistant_provider,
+                    names=", ".join(p["id"] for p in found if p["ready"]) or tr("none")),
+                    tr("dyktafon settings → Assistant, or sign it in in T3 Code (Settings → Providers)"))
         return
     else:
         model = next((m for m in provider["models"] if m["id"] == cfg.assistant_model), None)
-        yield Check("assistant", "Dostawca i model", "ok" if model else "fail",
-                    f"{provider['label']}, {model['label'] if model else cfg.assistant_model + ': nie ma takiego modelu'}",
-                    "" if model else "dyktafon settings → Asystent")
+        yield Check("assistant", tr("Provider and model"), "ok" if model else "fail",
+                    f"{provider['label']}, {model['label'] if model else tr('{model}: there is no such model', model=cfg.assistant_model)}",
+                    "" if model else tr("dyktafon settings → Assistant"))
     if provider["hooks"]:
         registered = False
         try:
@@ -188,16 +190,16 @@ def _assistant(cfg: config.Config) -> Iterator[Check]:
         except (OSError, ValueError, AttributeError):
             pass
         ok = registered or _t3_server()
-        yield Check("assistant", "Narzędzia asystenta (MCP)", "ok" if ok else "fail",
-                    "" if ok else "Bez nich asystent nie mówi i nie widzi ekranu.", "" if ok else "./install.sh")
+        yield Check("assistant", tr("The assistant's tools (MCP)"), "ok" if ok else "fail",
+                    "" if ok else tr("Without them the assistant cannot speak or see the screen."), "" if ok else "./install.sh")
     else:
         ok = _t3_server()
-        yield Check("assistant", "Narzędzia asystenta (MCP)", "ok" if ok else "warn",
-                    "" if ok else f"{provider['label']} bierze je z T3 Code, a nie widzę ich tam.",
-                    "" if ok else "INSTALL.md, krok „Inny dostawca niż Claude”")
-        yield Check("assistant", "Przerywanie w pół kroku", "warn",
-                    f"{provider['label']} nie ma haków Claude Code: „stop” i poprawki docierają dopiero przy następnym "
-                    "narzędziu pulpitu, a polecenia powłoki nie pytają o zgodę.")
+        yield Check("assistant", tr("The assistant's tools (MCP)"), "ok" if ok else "warn",
+                    "" if ok else tr("{provider} takes them from T3 Code, and they are not there.", provider=provider['label']),
+                    "" if ok else tr("INSTALL.md, step 3 (a provider other than Claude)"))
+        yield Check("assistant", tr("Stopping halfway"), "warn",
+                    tr("{provider} has no Claude Code hooks: “stop” and corrections arrive only with its next desktop tool, "
+                       "and shell commands do not ask first.", provider=provider["label"]))
 
 
 def _t3_server() -> bool:
@@ -211,11 +213,12 @@ def _t3_server() -> bool:
 
 def _service() -> Iterator[Check]:
     from .__main__ import send
+    from .shortcuts import ACTIONS
 
     st = send({"cmd": "status"})
-    yield Check("core", "Usługa działa", "ok" if st else "fail", (st or {}).get("headline", ""), "" if st else "systemctl --user restart dyktafon")
+    yield Check("core", tr("The service is running"), "ok" if st else "fail", (st or {}).get("headline", ""), "" if st else "systemctl --user restart dyktafon")
     for action, why in ((st or {}).get("shortcut_errors") or {}).items():
-        yield Check("core", f"Skrót: {action}", "fail", why, "dyktafon settings → Dyktowanie: wybierz inny")
+        yield Check("core", tr("Shortcut: {name}", name=tr(ACTIONS.get(action, action))), "fail", why, tr("dyktafon settings → Dictation: pick another"))
 
 
 def run(cfg: config.Config | None = None) -> list[Check]:
@@ -223,15 +226,15 @@ def run(cfg: config.Config | None = None) -> list[Check]:
         cfg, err = config.load()
     else:
         err = None
-    out = [Check("core", "Plik ustawień", "fail" if err and "nieznane" not in err else "warn", err)] if err else []
+    out = [Check("core", tr("Settings file"), "fail" if not isinstance(err, config.Unknown) else "warn", err)] if err else []
     steps: list[Callable[[], Iterator[Check]]] = [
-        _session, _packages, _typing, lambda: _trigger(cfg), lambda: _whisper(cfg), _service,
+        _session, _packages, lambda: _typing(cfg), lambda: _trigger(cfg), lambda: _whisper(cfg), _service,
         lambda: _voice(cfg), lambda: _assistant(cfg)]
     for step in steps:
         try:
             out += step()
         except Exception as ex:  # noqa: BLE001 - one broken check must not hide the others
-            out.append(Check("extra", "Sprawdzenie nie wyszło", "warn", f"{type(ex).__name__}: {ex}"))
+            out.append(Check("extra", tr("A check failed"), "warn", f"{type(ex).__name__}: {ex}"))
     return out
 
 

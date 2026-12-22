@@ -8,9 +8,10 @@ import urllib.request
 from pathlib import Path
 
 from .config import MODEL_REPOS, VOICES_DIR, Config
+from .i18n import tr
 
 _PIPER = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
-# name: (language, what the settings call it, address without .onnx)
+# The first voice of a language is its default. name: (language, what the settings call it, address without .onnx)
 VOICES = {
     "pl_PL-justyna_wg_glos-medium": ("pl", "Justyna", "https://huggingface.co/WitoldG/polish_piper_models/resolve/main/pl_PL-justyna_wg_glos-medium"),
     "pl_PL-gosia-medium": ("pl", "Gosia", f"{_PIPER}/pl/pl_PL/gosia/medium/pl_PL-gosia-medium"),
@@ -29,7 +30,7 @@ MODEL_SIZE_GB = {"large-v3-turbo": 1.6, "large-v3": 3.1, "large-v2": 3.1}
 
 def voice(name: str) -> Path:
     if name not in VOICES:
-        raise ValueError(f"nieznany głos {name}; są: {', '.join(VOICES)}")
+        raise ValueError(tr("unknown voice {name}; there are: {names}", name=name, names=", ".join(VOICES)))
     VOICES_DIR.mkdir(parents=True, exist_ok=True)
     for ext in ("onnx.json", "onnx"):  # the voice counts as installed once its .onnx is there
         dst = VOICES_DIR / f"{name}.{ext}"
@@ -45,16 +46,16 @@ def voice(name: str) -> Path:
 
 def whisper(cfg: Config, name: str) -> Path:
     if name not in MODEL_REPOS:
-        raise ValueError(f"nieznany model {name}; są: {', '.join(MODEL_REPOS)}")
+        raise ValueError(tr("unknown model {name}; there are: {names}", name=name, names=", ".join(MODEL_REPOS)))
     if have := cfg.model_path(name):
         return have
     python = Path(cfg.cpu_python).expanduser()
     if not python.exists():
-        raise OSError(f"brak środowiska Whispera ({python}): uruchom ./install.sh")
+        raise OSError(tr("Whisper's environment is missing ({path}): run ./install.sh", path=python))
     repo = MODEL_REPOS[name].removeprefix("models--").replace("--", "/", 1)
     r = subprocess.run([str(python), "-I", "-c", "import sys; from huggingface_hub import snapshot_download; "
                         "snapshot_download(sys.argv[1], cache_dir=sys.argv[2])", repo, str(cfg.models_path)],
                        stderr=subprocess.PIPE, text=True)
     if r.returncode or not (have := cfg.model_path(name)):
-        raise OSError((r.stderr.strip().splitlines() or ["pobieranie nie wyszło"])[-1])
+        raise OSError((r.stderr.strip().splitlines() or [tr("the download failed")])[-1])
     return have

@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 from .config import RUNTIME_DIR, STATE_DIR
+from .i18n import tr
 
 log = logging.getLogger("dyktafon.tts")
 
@@ -87,7 +88,7 @@ class Speaker:
         if self._proc and self._proc.poll() is None:
             return self._proc
         if not self.python.exists() or not self.voice.exists():
-            raise OSError(f"brak Pipera ({self.python}) albo głosu ({self.voice})")
+            raise OSError(tr("Piper ({python}) or the voice ({voice}) is missing", python=self.python, voice=self.voice))
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         self._proc = subprocess.Popen(
             [str(self.python), "-I", str(WORKER), "--voice", str(self.voice)],
@@ -97,7 +98,7 @@ class Speaker:
         assert self._proc.stdout
         ready = json.loads(self._proc.stdout.readline() or "{}")
         if ready.get("event") != "ready":
-            raise OSError("Piper nie wystartował (worker-tts.log)")
+            raise OSError(tr("Piper did not start (worker-tts.log)"))
         self._streaming = bool(ready.get("streaming"))
         log.info("piper ready in %.2f s (%s, stream=%s)", ready.get("load_s", 0), self.voice.name, self._streaming)
         return self._proc

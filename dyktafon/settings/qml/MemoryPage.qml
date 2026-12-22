@@ -1,83 +1,89 @@
 import QtQuick
 import QtQuick.Layouts
 
+// The rows are counted, not rebuilt: a changed name must not take the keyboard away from the field after it.
 Page {
     id: p
-    title: "Strony i pamięć"
-    sub: "Czego asystent się od Ciebie nauczył. To samo zrobisz głosem: „zapamiętaj, że…”, „zapamiętaj to jako poranny zestaw”."
+    readonly property int nameWidth: 190
+    readonly property int buttonWidth: 96
+    title: qsTr("Pages and memory")
+    sub: qsTr("What the assistant has learned from you. You can do the same aloud: “remember that…”, “save this as my morning routine”.")
 
     Group {
-        title: "Twoje strony"
+        title: qsTr("Your pages")
         Repeater {
-            model: app.places
+            model: app.places.length
             Setting {
                 id: place
-                required property var modelData
+                required property int index
+                readonly property var item: app.places[index] || { name: "", url: "" }
                 below: true
                 RowLayout {
                     width: parent.width; spacing: 8
-                    Field { Layout.preferredWidth: 190; value: place.modelData.name; onDone: t => app.putPlace(place.modelData.name, t, place.modelData.url) }
-                    Field { Layout.fillWidth: true; value: place.modelData.url; onDone: t => app.putPlace(place.modelData.name, place.modelData.name, t) }
-                    Btn { quiet: true; text: "Usuń"; onClicked: app.putPlace(place.modelData.name, "", "") }
+                    Field { keep: true; Layout.preferredWidth: p.nameWidth; value: place.item.name; onDone: t => app.putPlace(place.item.name, t, place.item.url) }
+                    Field { keep: true; Layout.fillWidth: true; value: place.item.url; onDone: t => app.putPlace(place.item.name, place.item.name, t) }
+                    Btn { quiet: true; danger: true; Layout.preferredWidth: p.buttonWidth; text: qsTr("Remove"); onClicked: app.putPlace(place.item.name, "", "") }
                 }
             }
         }
         Setting {
             below: true
-            note: app.places.length ? "" : "Nazwa, którą mówisz, i adres. Ma pierwszeństwo przed zakładkami."
+            note: app.places.length ? "" : qsTr("The name you say, and the address. It comes before your bookmarks.")
             RowLayout {
+                id: add
                 width: parent.width; spacing: 8
-                function save() { if (n.text && u.text) { app.putPlace("", n.text, u.text); n.clear(); u.clear() } }
-                Field { id: n; Layout.preferredWidth: 190; placeholderText: "Jak ją nazywasz" }
-                Field { id: u; Layout.fillWidth: true; placeholderText: "Adres"; onAccepted: parent.save() }
-                Btn { text: "Dodaj"; enabled: n.text && u.text; onClicked: parent.save() }
+                readonly property bool full: !!n.text.trim() && !!u.text.trim()
+                function save() { if (full) { app.putPlace("", n.text, u.text); n.clear(); u.clear(); n.forceActiveFocus() } }
+                Field { id: n; Layout.preferredWidth: p.nameWidth; placeholderText: qsTr("What you call it"); onAccepted: u.forceActiveFocus() }
+                Field { id: u; Layout.fillWidth: true; placeholderText: qsTr("Address"); onAccepted: add.save() }
+                Btn { Layout.preferredWidth: p.buttonWidth; text: qsTr("Add"); enabled: add.full; onClicked: add.save() }
             }
         }
     }
 
     Group {
-        title: "Co ma pamiętać"
+        title: qsTr("To remember")
         Repeater {
-            model: app.memory
+            model: app.memory.length
             Setting {
                 id: fact
-                required property var modelData
                 required property int index
                 below: true
                 RowLayout {
                     width: parent.width; spacing: 8
-                    Field { Layout.fillWidth: true; value: fact.modelData; onDone: t => app.putMemory(fact.index, t) }
-                    Btn { quiet: true; text: "Zapomnij"; onClicked: app.putMemory(fact.index, "") }
+                    Field { keep: true; Layout.fillWidth: true; value: app.memory[fact.index] || ""; onDone: t => app.putMemory(fact.index, t) }
+                    Btn { quiet: true; danger: true; Layout.preferredWidth: p.buttonWidth; text: qsTr("Forget"); onClicked: app.putMemory(fact.index, "") }
                 }
             }
         }
         Setting {
             below: true
+            note: app.memory.length ? "" : qsTr("Nothing yet. One plain sentence at a time.")
             RowLayout {
                 width: parent.width; spacing: 8
-                function save() { if (m.text) { app.putMemory(-1, m.text); m.clear() } }
-                Field { id: m; Layout.fillWidth: true; placeholderText: "np. Serwer nazywa się Atlas."; onAccepted: parent.save() }
-                Btn { text: "Dodaj"; enabled: m.text; onClicked: parent.save() }
+                function save() { if (m.text.trim()) { app.putMemory(-1, m.text); m.clear() } }
+                Field { id: m; Layout.fillWidth: true; placeholderText: qsTr("e.g. The server is called Atlas."); onAccepted: parent.save() }
+                Btn { Layout.preferredWidth: p.buttonWidth; text: qsTr("Add"); enabled: !!m.text.trim(); onClicked: parent.save() }
             }
         }
     }
 
     Group {
-        title: "Zestawy"
+        title: qsTr("Routines")
         Setting {
             visible: !app.routines.length
-            note: "Jeszcze żadnego. Ustaw okna tak, jak lubisz, i powiedz: „zapamiętaj układ okien jako praca”."
+            note: qsTr("None yet. Arrange the windows the way you like and say: “save the window layout as work”.")
         }
         Repeater {
             model: app.routines
             Setting {
                 required property var modelData
                 title: modelData.name
-                note: "Kroki: " + modelData.steps
+                note: modelData.steps
                 Row {
                     spacing: 4
-                    Btn { text: "Uruchom"; onClicked: app.runRoutine(modelData.name) }
-                    Btn { quiet: true; text: "Usuń"; onClicked: app.dropRoutine(modelData.name) }
+                    Btn { text: qsTr("Run"); enabled: !!app.status.alive; onClicked: app.runRoutine(modelData.name) }
+                    Btn { quiet: true; danger: true; text: qsTr("Remove"); enabled: !!app.status.alive; onClicked: app.dropRoutine(modelData.name) }
                 }
             }
         }

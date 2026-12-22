@@ -14,11 +14,12 @@ from PyQt6.QtDBus import QDBusArgument, QDBusConnection, QDBusMessage
 from PyQt6.QtGui import QKeySequence
 
 from .brand import NAME
+from .i18n import tr
 
 log = logging.getLogger("dyktafon.shortcuts")
 
 COMPONENT = "dyktafon"
-ACTIONS = {"dictate": "Dyktuj", "new": "Nowe polecenie dla asystenta", "continue": "Ciąg dalszy dla asystenta"}
+ACTIONS = {"dictate": "Dictate", "new": "New command for the assistant", "continue": "Continue with the assistant"}
 _DEST, _PATH, _IFACE = "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel"
 _SET_PRESENT, _NO_AUTOLOADING = 2, 4
 
@@ -73,7 +74,7 @@ class Shortcuts(QObject):
     def _ident(action: str) -> QDBusArgument:
         # WHY: PyQt would send a plain list as "av"; KDE knows only "as".
         ident = QDBusArgument()
-        ident.add([COMPONENT, action, NAME, ACTIONS[action]], QMetaType.Type.QStringList.value)
+        ident.add([COMPONENT, action, NAME, tr(ACTIONS[action])], QMetaType.Type.QStringList.value)
         return ident
 
     def apply(self, wanted: dict[str, str]) -> dict[str, str]:
@@ -92,12 +93,12 @@ class Shortcuts(QObject):
                 continue
             first = next(a for a in wanted if codes[a] == code)
             if not code:
-                self.errors[action] = f"„{text}” to nie jest skrót"
+                self.errors[action] = tr("“{text}” is not a shortcut", text=text)
             elif first != action:
-                self.errors[action] = f"{text} to już „{ACTIONS[first]}”"
+                self.errors[action] = tr("{text} already means “{action}”", text=text, action=tr(ACTIONS[first]))
             elif self._call("isGlobalShortcutAvailable", code, COMPONENT).arguments() == [False]:
                 # WHY ask: KDE accepts taken keys without a word, and then the other one answers.
-                self.errors[action] = f"{text} zajmuje już inny program albo KDE"
+                self.errors[action] = tr("{text} is taken by another program or KDE", text=text)
             else:
                 self._register(action, code)
         for action, why in self.errors.items():
@@ -114,6 +115,6 @@ class Shortcuts(QObject):
         flags.add(_SET_PRESENT | _NO_AUTOLOADING, QMetaType.Type.UInt.value)
         reply = self._call("setShortcut", self._ident(action), keys, flags)
         if reply.type() == QDBusMessage.MessageType.ErrorMessage:
-            self.errors[action] = reply.errorMessage() or "KDE nie przyjęło skrótu"
+            self.errors[action] = reply.errorMessage() or tr("KDE did not accept the shortcut")
         else:
             self._active[action] = code

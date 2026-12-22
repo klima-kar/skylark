@@ -12,5 +12,5 @@ This machine is (its name and system).
 
 | What the user says | Project | Environment |
 |---|---|---|
-| dyktafon, Skylark, asystent głosowy, ty sam | dyktafon: the dictation daemon and this assistant are one project; your instructions are its `asystent/CLAUDE.md` and this file | this machine |
+| dyktafon, Skylark, the voice assistant, yourself | dyktafon: the dictation daemon and this assistant are one project; your instructions are its `asystent/CLAUDE.md` and this file | this machine |
 | nothing project-specific | scratch ("No project") | this machine |

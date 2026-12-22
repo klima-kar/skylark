@@ -1,9 +1,9 @@
-"""Types text at the cursor through a virtual keyboard (uinput), in the Polish (programmer) layout.
+"""Types text at the cursor through a virtual keyboard (uinput).
 
-Wayland lets no client type into another window, so the text goes in as key presses from a
-uinput device; KWin gives it the session's layout (pl), so Polish letters are AltGr + letter.
-It works everywhere a keyboard does, terminals included. Characters the layout lacks are
-replaced by their nearest ASCII form („” -> ", … -> ...) or skipped.
+Wayland lets no client type into another window, so the text goes in as key presses from a uinput
+device; KWin gives it the session's layout, and layout.py knows which key writes what there. It works
+everywhere a keyboard does, terminals included. Characters the layout lacks are replaced by their
+nearest plain form („” -> ", … -> ..., ą -> a) or skipped.
 """
 
 from __future__ import annotations
@@ -14,49 +14,27 @@ import unicodedata
 
 from evdev import UInput, ecodes as e
 
-# US base layout: char -> (key, shift)
-_BASE: dict[str, tuple[int, bool]] = {}
-for c in "abcdefghijklmnopqrstuvwxyz":
-    _BASE[c] = (getattr(e, f"KEY_{c.upper()}"), False)
-    _BASE[c.upper()] = (getattr(e, f"KEY_{c.upper()}"), True)
-for c, k in zip("1234567890", "1234567890"):
-    _BASE[c] = (getattr(e, f"KEY_{k}"), False)
-for c, k in zip("!@#$%^&*()", "1234567890"):
-    _BASE[c] = (getattr(e, f"KEY_{k}"), True)
-for plain, shifted, key in (
-    ("-", "_", e.KEY_MINUS), ("=", "+", e.KEY_EQUAL), ("[", "{", e.KEY_LEFTBRACE),
-    ("]", "}", e.KEY_RIGHTBRACE), ("\\", "|", e.KEY_BACKSLASH), (";", ":", e.KEY_SEMICOLON),
-    ("'", '"', e.KEY_APOSTROPHE), (",", "<", e.KEY_COMMA), (".", ">", e.KEY_DOT),
-    ("/", "?", e.KEY_SLASH), ("`", "~", e.KEY_GRAVE),
-):
-    _BASE[plain] = (key, False)
-    _BASE[shifted] = (key, True)
-_BASE[" "] = (e.KEY_SPACE, False)
-
-# Polish programmer layout: AltGr + letter
-_ALTGR = {"ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ź": "x", "ż": "z"}
-KEYMAP: dict[str, tuple[int, bool, bool]] = {c: (k, s, False) for c, (k, s) in _BASE.items()}
-for pl, base in _ALTGR.items():
-    key = getattr(e, f"KEY_{base.upper()}")
-    KEYMAP[pl] = (key, False, True)
-    KEYMAP[pl.upper()] = (key, True, True)
+from . import layout
+from .i18n import tr
 
 _REPLACE = {
     "„": '"', "”": '"', "“": '"', "«": '"', "»": '"', "‘": "'", "’": "'", "‚": "'",
     "–": "-", "—": "-", "−": "-", "…": "...", "\u00a0": " ", "\u202f": " ", "\t": " ",
     "\n": " ", "\r": " ",
 }
+# Letters that Unicode does not take apart into a plain one and its accent.
+_PLAIN = str.maketrans({"ł": "l", "Ł": "L", "ß": "ss", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ı": "i"})
 
 
-def to_typeable(text: str) -> str:
+def to_typeable(text: str, keys: layout.Keys) -> str:
     out = []
     for ch in text:
         ch = _REPLACE.get(ch, ch)
-        if all(c in KEYMAP for c in ch):
+        if all(c in keys for c in ch):
             out.append(ch)
             continue
-        folded = "".join(c for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c))
-        out.append("".join(c for c in folded if c in KEYMAP))
+        folded = "".join(c for c in unicodedata.normalize("NFKD", ch.translate(_PLAIN)) if not unicodedata.combining(c))
+        out.append("".join(c for c in folded if c in keys))
     return "".join(out)
 
 
@@ -71,11 +49,10 @@ class Typer:
         threading.Thread(target=self._create, daemon=True, name="uinput").start()
 
     def _create(self) -> None:
-        keys = {k for k, _, _ in KEYMAP.values()} | {e.KEY_LEFTSHIFT, e.KEY_RIGHTALT}
         try:
-            self._ui = UInput({e.EV_KEY: sorted(keys)}, name="dyktafon-keyboard")
+            self._ui = UInput({e.EV_KEY: sorted({*layout.KEYS, e.KEY_LEFTSHIFT, e.KEY_RIGHTALT})}, name="dyktafon-keyboard")
         except OSError as ex:
-            self.error = f"brak dostępu do /dev/uinput: {ex}"
+            self.error = tr("no access to /dev/uinput: {error}", error=ex)
         self._ready.set()
 
     def cancel(self) -> None:
@@ -103,14 +80,14 @@ class Typer:
         delay = max(delay_ms, 0.3) / 1000
         self._ready.wait(10)
         if self._ui is None:
-            raise OSError(self.error or "wirtualna klawiatura niegotowa")
+            raise OSError(self.error or tr("the virtual keyboard is not ready"))
         with self._lock:
             self._cancel.clear()
-            for ch in to_typeable(text):
+            keys = layout.now()  # asked each time: the user may switch layouts
+            for ch in to_typeable(text, keys):
                 if self._cancel.is_set():
                     return False
-                key, shift, altgr = KEYMAP[ch]
-                self._tap(key, shift, altgr, delay)
+                self._tap(*keys[ch], delay)
         return True
 
     def close(self) -> None:

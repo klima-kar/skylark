@@ -12,16 +12,17 @@ T.Button {
     opacity: enabled ? 1 : 0.45
     background: Rectangle {
         radius: 10
-        color: b.primary ? b.theme.main : (b.hovered && !b.down) || b.down ? b.theme.hover : b.quiet ? "transparent" : b.theme.panel
+        color: b.primary ? b.theme.main : b.down ? b.theme.line : b.hovered ? b.theme.hover : b.quiet ? "transparent" : b.theme.panel
         border.width: b.primary || b.quiet ? 0 : 1
-        border.color: b.theme.line
-        opacity: b.primary && (b.hovered || b.down) ? 0.88 : 1
+        border.color: b.theme.stroke
+        opacity: !b.primary ? 1 : b.down ? 0.76 : b.hovered ? 0.88 : 1
     }
     contentItem: Text {
         id: label
         text: b.text
         color: b.primary ? b.theme.mainInk : b.danger ? b.theme.bad : b.theme.ink
         font.weight: b.primary ? Font.DemiBold : Font.Medium
+        elide: Text.ElideRight
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }

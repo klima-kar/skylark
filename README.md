@@ -2,328 +2,263 @@
 
 # Skylark
 
-Mówisz, a komputer pisze i robi. Przytrzymaj skrót albo przycisk myszy, mów, puść: tekst wpisuje się w miejscu
-kursora, w każdej aplikacji, także w terminalu. Drugi skrót to polecenie dla asystenta, który otwiera strony, steruje
-oknami, klika i odpowiada na głos.
+You speak, the computer types and does. Hold a shortcut or a mouse button, speak, let go: the text is typed at the
+cursor, in any application, terminals included. A second shortcut is a command for the assistant, which opens pages,
+handles windows, clicks and answers aloud.
 
-Whisper działa lokalnie, na karcie graficznej albo procesorze. Asystent działa przez [T3 Code](https://t3.codes),
-w ramach subskrypcji, którą już masz (Claude, Codex i inni dostawcy), bez kluczy API.
+Whisper runs locally, on the graphics card or the processor. The assistant works through [T3 Code](https://t3.codes),
+within the subscription you already have (Claude, Codex and other providers), without API keys.
 
-**Instalacja: daj swojemu agentowi [INSTALL.md](INSTALL.md).** Wymaga Fedory z KDE Plasma 6 na Waylandzie i polskiego
-układu klawiatury. Skylark to nazwa programu; polecenie, usługa i foldery nazywają się `dyktafon`.
+**To install it, give your agent [INSTALL.md](INSTALL.md).** It needs Fedora with KDE Plasma 6 on Wayland. Skylark is the
+program's name; the command, the service and the folders are called `dyktafon`. [Po polsku](README.pl.md).
 
-## Jak to działa
+## Languages
+
+- **The program** speaks English and Polish. It takes the system's language: Polish on a Polish system, English on every
+  other. Another choice: settings → Start → Language (`ui_language`).
+- **You** may speak any language Whisper knows. By default it is the program's; another one: settings → Dictation
+  (`language`; `"auto"` lets Whisper guess). The style hints follow it.
+- **The assistant's voice** follows the language you speak: Lessac for English, Justyna for Polish, and there are voices for
+  German, Ukrainian, Czech, Spanish and French. A voice you pick yourself stays until you change the language you speak.
+- **Simple commands** (below) are understood in English and Polish. In other languages the assistant does the same, a
+  few seconds slower.
+- **A new translation** is one file: copy `dyktafon/locale/pl.json` to `<code>.json`, translate the right-hand sides and set
+  `"language"` to the language's own name. It shows up in the settings by itself.
+
+## How it works
 
 ```
-skrót ─ KDE (KGlobalAccel) ───────────────┐
-przycisk myszy ─ Solaar ─ dyktafon press ─┴─ demon (tray)
-                                             ├─ pw-record: mikrofon (domyślne źródło)
-                                             ├─ worker Whisper: GPU (kontener lub CUDA) albo CPU (venv)
-                                             └─ uinput: wirtualna klawiatura, układ pl
+shortcut ─ KDE (KGlobalAccel) ─────────────┐
+mouse button ─ Solaar ─ dyktafon press ────┴─ daemon (tray)
+                                              ├─ pw-record: the microphone
+                                              ├─ Whisper worker: GPU (container or CUDA) or CPU (venv)
+                                              └─ uinput: a virtual keyboard in your layout
 ```
 
-- **Domyślnie nic nie jest załadowane.** Pierwsze naciśnięcie ładuje model. Ładowanie trwa
-  ~3 s na GPU i ~6 s na CPU i idzie równolegle z mówieniem.
-- **GPU, gdy jest wolne:** wolny VRAM wystarcza na model plus `gpu_reserve_gb`, żaden inny
-  proces nie liczy na ROCm (AMD: `/sys/class/kfd/kfd/proc`) i plik blokady `gpu_lock` (jeśli go
-  ustawisz) jest wolny. W przeciwnym razie CPU.
-- **Ustępuje GPU:** gdy na GPU zacznie liczyć coś innego albo zabraknie VRAM (gra), model schodzi z GPU w ciągu ~2 s. Następne dyktowanie
-  idzie na CPU, a kiedy GPU znów jest wolne, model wraca na nie sam (CPU obsługuje, dopóki GPU
-  się ładuje).
-- **Najlepszy model, jaki się mieści:** GPU bierze `gpu_model` (large-v3), a gdy nie ma na niego
-  VRAM, `gpu_fallback_model` (turbo). CPU zawsze używa turbo.
-- **Fraza po frazie:** podczas mówienia pauza ≥ `phrase_pause_ms` (0,32 s) kończy frazę, która od
-  razu idzie do Whispera i się wpisuje. Fraza musi mieć co najmniej ~1 s mowy. Każda fraza
-  dostaje poprzednie jako kontekst (pisownia, wielkie litery). Działa tylko na GPU
-  (`stream = "gpu"`); na CPU jedno przejście trwa ~4 s, więc tam tekst przychodzi po puszczeniu.
-- **Nagrania:** ostatnie 40 nagrań zostaje w `~/.local/state/dyktafon/clips/` do strojenia modeli
-  (`keep_clips = 0` wyłącza zapis). Historia w `history.jsonl` wskazuje plik każdego nagrania.
-- **Zwalnia się po `idle_unload_minutes`** (domyślnie 30) bez dyktowania.
-- **Przeciw zmyślaniu:** VAD pomija nagrania bez mowy, a lista znanych fraz odrzuca
-  „Dziękuję za oglądanie” i podobne.
+- **Nothing is loaded by default.** The first press loads the model, ~3 s on the GPU and ~6 s on the CPU, while you speak.
+- **The GPU when it is free:** there is VRAM for the model plus `gpu_reserve_gb`, no other process computes on ROCm (AMD:
+  `/sys/class/kfd/kfd/proc`) and the lock file `gpu_lock` (if you set one) is free. Otherwise the CPU.
+- **It gives way:** when something else starts computing on the GPU or VRAM runs short (a game), the model leaves the card
+  within ~2 s. The next dictation runs on the CPU, and the model returns to the GPU by itself once it is free.
+- **The best model that fits:** the GPU takes `gpu_model` (large-v3), and `gpu_fallback_model` (turbo) when there is no VRAM for
+  it. The CPU runs `cpu_model` (turbo).
+- **Phrase by phrase:** a pause of `phrase_pause_ms` (0.32 s) ends a phrase, which goes to Whisper and is typed at once. A
+  phrase has at least ~1 s of speech and gets the earlier ones as context. Only on the GPU (`stream = "gpu"`): on the CPU one
+  pass takes ~4 s, so there the text comes after you let go.
+- **Recordings:** the last 40 stay in `~/.local/state/dyktafon/clips/` for tuning (`keep_clips = 0` keeps none).
+  `history.jsonl` names the file of each.
+- **It frees the memory** after `idle_unload_minutes` (30) without dictation; 0 = never.
+- **Against made-up text:** voice detection skips recordings without speech, and a list of known phrases drops "Thanks for
+  watching" and the like.
 
-Czasy zmierzone na jednym komputerze (large-v3-turbo):
+Measured on one computer:
 
-| | ładowanie | zdanie |
+| | loading | a sentence |
 |---|---|---|
-| GPU (Radeon RX 9070, fp16) | ~3 s, 2,8 GB VRAM | ~0,3–0,4 s |
-| CPU (Ryzen 7 5800X3D, int8) | ~6 s | ~4–5 s |
+| GPU, large-v3 (Radeon RX 9070, fp16; the default) | ~5 s, 5.4 GB VRAM | ~0.6–1.1 s |
+| GPU, large-v3-turbo | ~3 s, 2.8 GB VRAM | ~0.3–0.4 s |
+| CPU, large-v3-turbo (Ryzen 7 5800X3D, int8) | ~6 s | ~4–5 s |
 
-large-v3 na GPU (domyślny): ~5 s ładowania, ~0,6–1,1 s na zdanie, 5,4 GB VRAM. Po polsku jest
-wyraźnie dokładniejszy od turbo.
+In Polish large-v3 is clearly more accurate than turbo.
 
-## Asystent głosowy w T3 Code
+## The voice assistant
 
-- **Nowe polecenie** (`shortcut_new` albo **Ctrl** + przycisk myszy): nowy wątek asystenta (ikona turkusowa, trzy nuty).
-- **Ciąg dalszy** (`shortcut_continue` albo **Shift** + przycisk myszy): ostatni wątek (ikona niebieska, dwie
-  nuty), np. „zrób X”, a chwilę później „teraz drugi krok”. Id ostatniego wątku:
-  `~/.local/state/dyktafon/assistant.json`. Klawisze przy myszy: `assistant_new_key`, `assistant_continue_key`.
+- **A new command** (`shortcut_new`, or **Ctrl** + the mouse button): a new conversation (turquoise icon, three notes).
+- **Continue** (`shortcut_continue`, or **Shift** + the mouse button): the last one (blue icon, two notes): "do X", and a
+  moment later "now the second step".
 
-Tekst się wtedy nie wpisuje, tylko idzie do projektu T3 **Asystent głosowy** (folder `asystent/` w tym repo,
-ustawienie `assistant_project`):
+The text is not typed then. It goes to a project in T3 Code (the folder `asystent/` of this repo, `assistant_project`):
 
-- **Dostawca i model:** każdy, który masz włączony w T3 Code; wybierasz w oknie ustawień (Asystent) albo przez
-  `assistant_provider`, `assistant_model` i `assistant_options`. Domyślnie Claude Sonnet 5.6 z małym wysiłkiem.
-  Claude ma haki, więc „stop” i poprawki działają w pół kroku, a groźne polecenia powłoki czekają na zgodę.
-  U innych „stop” dociera przy następnym narzędziu pulpitu, a powłoki pilnują tylko ich własne uprawnienia.
+- **Provider and model:** any that is switched on in T3 Code; pick it in the settings (Assistant). The default is Claude
+  Sonnet 5.6 with low effort. Claude has hooks, so "stop" and corrections work in the middle of a step, and dangerous shell
+  commands wait for your yes. With the others "stop" arrives at their next desktop tool, and only their own permissions
+  watch the shell.
+- **What it does** (`asystent/CLAUDE.md`): simple things itself, harder ones through a stronger subagent. Work for a project
+  goes to a thread of that project, new or already running, and its own thread is then settled.
+- **Hints for Whisper of its own:** commands are short and without context, so they have `assistant_prompt` and
+  `assistant_vocabulary`. The names from `[places]` are added by themselves.
+- **Other machines** have to be linked in T3 (`t3 environment link`).
+- **Without speaking:** `dyktafon ask "text"` (new) and `dyktafon ask -c "text"` (continue).
+- **Ctrl with the mouse button** is read from the keyboard (`/dev/input`), only at the moment you press and let go. Without the
+  right to read it, set separate shortcuts.
 
-- **Sygnały:** ikona nagrywa na turkusowo zamiast na czerwono, a dźwięk startu ma trzy nuty.
-- **Potwierdzenie:** po puszczeniu przycisku powiadomienie daje `assistant_confirm_seconds`
-  (domyślnie 0 = bez czekania) na „Anuluj” albo „Wyślij teraz”, potem wątek startuje
-  (`t3 thread start`).
-- **Co robi asystent** (`asystent/CLAUDE.md`):
-  - zakłada wątek w odpowiednim projekcie i środowisku (`t3_thread_launch`)
-    albo przekazuje informację wątkowi, który już nad tym pracuje (`t3_thread_send`),
-  - potem settle'uje swój wątek (`t3_thread_organize`), żeby nie zaśmiecał paska bocznego,
-  - na pytania odpowiada sam i wtedy wątek zostaje.
-- **Osobne podpowiedzi dla Whispera.** Polecenia są krótkie i bez kontekstu, więc mają własne
-  `assistant_prompt` i `assistant_vocabulary` (np. „przescrolluj”, „CLI”). Nazwy z `[places]` dochodzą same.
-- **Inne maszyny** muszą być połączone w T3 (`t3 environment link`).
-- **Bez mówienia:** `dyktafon ask "tekst"` (nowy wątek) i `dyktafon ask -c "tekst"` (ciąg
-  dalszy) wysyłają tekst tą samą drogą, np. pod skrót klawiszowy.
-- **Wykrycie Ctrl przy myszy:** stan klawiszy czytam z klawiatury (`/dev/input`) tylko w chwili naciśnięcia i
-  puszczenia przycisku, bo Solaar na Waylandzie modyfikatorów nie widzi. Bez prawa odczytu ustaw osobne skróty.
+### Commands without a model
 
-### Polecenia bez modelu
+Skylark understands simple commands by itself and does them a fraction of a second after you let go. Only a whole, plain
+sentence counts; a longer or uncertain one (no such window, several applications match) goes to the assistant.
 
-Proste polecenia dyktafon rozumie i wykonuje sam, w ułamku sekundy po puszczeniu przycisku (Ctrl albo Shift,
-wszystko jedno). Liczy się tylko całe, proste zdanie. Dłuższe albo niepewne (nie ma takiego okna, pasuje kilka
-aplikacji) idzie do asystenta.
-
-| | przykłady |
+| | examples |
 |---|---|
-| przewijanie | „przewiń w dół”, „trochę wyżej”, „na sam dół”, „jeszcze” |
-| okna | „zmaksymalizuj”, „pełny ekran”, „na lewą połowę”, „daj Firefoksa na prawy ekran i zmaksymalizuj”, „zamknij kalkulator” |
-| aplikacje i strony | „otwórz Steam”, „pokaż Signala”, „wejdź na YouTube”, „wygoogluj…”, „szukaj na YouTube…” |
-| karty | „nowa karta”, „zamknij kartę”, „przywróć kartę”, „następna karta”, „odśwież”, „wstecz” |
-| przyciski | „kliknij Zaloguj”, „kliknij pole Szukaj”, „pokaż numery”, a potem „siedem” |
-| dźwięk | „ciszej”, „głośność na 30 procent”, „wycisz”, „pauza”, „następny utwór” |
-| głos asystenta | „mów wolniej”, „mów głośniej”, „powtórz” |
-| czas | „która godzina”, „minutnik na 5 minut”, „przypomnij mi za godzinę o praniu” |
-| pamięć | „zapamiętaj, że serwer to Atlas”, „zapamiętaj układ okien jako praca”, potem „uruchom praca” |
-| przerwanie | „stop”, „wystarczy”, „anuluj” |
+| scrolling | "scroll down", "a little higher", "to the bottom", "more" |
+| windows | "maximize", "full screen", "left half", "move Firefox to the right screen and maximize it", "close the calculator" |
+| applications and pages | "open Steam", "show me the terminal", "go to YouTube", "google…", "search YouTube for…" |
+| tabs | "new tab", "close the tab", "reopen the last tab", "next tab", "refresh", "back" |
+| buttons | "click Sign in", "click the search field", "show numbers" and then "seven" |
+| sound | "quieter", "volume 30 percent", "mute", "pause", "next song" |
+| the assistant's voice | "speak slower", "speak louder", "say that again" |
+| time | "what time is it", "set a timer for 5 minutes", "remind me in an hour to take the pizza out" |
+| memory | "remember that the server is called Atlas", "save the window layout as work" and then "start work" |
+| stopping | "stop", "that's enough", "cancel" |
 
-- **Klikanie po nazwie** czyta przyciski, linki i pola z drzewa dostępności (AT-SPI), więc trafia dokładnie i nie
-  potrzebuje zrzutu ekranu. Dyktafon włącza dostępność w sesji; **Firefoksa i Chrome trzeba potem raz uruchomić
-  ponownie**. Gry i część aplikacji przycisków nie opisują: wtedy asystent klika po współrzędnych.
-- `quick_commands = false` wysyła wszystko do asystenta, `accessibility = false` wyłącza czytanie przycisków.
+- **Clicking by name** reads buttons, links and fields from the accessibility tree (AT-SPI), so it hits exactly and needs no
+  screenshot. Skylark switches accessibility on in the session; **Firefox and Chrome need one restart afterwards**. Games and
+  some applications don't describe their buttons: there the assistant clicks by coordinates.
+- `quick_commands = false` sends everything to the assistant, `accessibility = false` stops reading the buttons.
 
-### Przerywanie i poprawianie
+### Stopping and correcting
 
-- **„Stop”** albo **dwa razy Esc**: milknie, przestaje klikać i pisać, a tura asystenta kończy się na następnym
-  kroku. To samo robią `dyktafon stop` i „Przerwij asystenta” w trayu.
-- **Shift + przycisk w trakcie pracy** poprawia trwające polecenie („nie ten, drugi”): asystent dostaje Twoje słowa
-  przed następnym krokiem.
-- **Ruszysz myszą**, a przerywa klikanie i oddaje Ci ster.
+- **"Stop"** or **Esc twice**: it falls silent, stops clicking and typing, and the turn ends at the next step. `dyktafon stop`
+  and the tray menu do the same.
+- **Shift + the button while it works** corrects the running command ("not this one, the other"): the assistant gets your
+  words before its next step.
+- **Move the mouse** and it stops clicking and leaves it to you.
 
-### Co widać, a co słychać
+### What you see and what you hear
 
-Pasek u góry ekranu pokazuje, co usłyszał, co właśnie robi i czym się skończyło (`hud = false` go wyłącza).
+A pill at the top of the screen shows what it heard, what it is doing and how it ended (`hud = false` hides it).
 
-**Na głos mówi tylko wtedy, gdy sam uzna to za potrzebne** (narzędzie `speak`): odpowiada na pytanie, coś się nie
-udało, potrzebuje decyzji albo wyniku nie widać. „Zrób pełny ekran” wykonuje w ciszy. Bez wyraźnej prośby
-(„przeczytaj”, „wytłumacz”) wypowiedź ma najwyżej 200 znaków; dłuższej dyktafon nie przyjmie. Na zadane pytanie
-odpowiedź usłyszysz zawsze: gdy asystent tylko ją napisze, dyktafon przeczyta pierwszy akapit.
+**It speaks only when it is worth it:** it answers a question, something failed, it needs a decision, or the result can't be
+seen. "Make it full screen" is done in silence. Unless you ask for more ("read it to me", "explain"), it says at most 200
+characters. A question is always answered aloud: if the assistant only writes the answer, the first paragraph is read.
 
-- Czyta Piper na CPU, domyślnie głos **justyna**, w ok. 30 ms. Linki, ścieżki, identyfikatory i markdown są pomijane.
-- Naciśnięcie przycisku albo skrótu przerywa czytanie.
-- Głos, tempo i głośność zmienisz w oknie ustawień (Głos); nowy głos pobierze się tam sam. Inne języki też są na liście.
-  Głośność jest w skali odczuwalnej: 60% to umiarkowanie.
+- Piper reads on the CPU, starting in about 30 ms. Links, paths, ids and markdown are skipped.
+- Pressing the button or a shortcut stops the reading.
+- Voice, speed and loudness are in the settings (Voice); a new voice downloads itself there.
 
-### Pamięć, zestawy i powiadomienia
+### Memory, routines and notifications
 
-- **Pamięć:** „zapamiętaj, że…” dopisuje zdanie do `asystent/MEMORY.local.md` (poza gitem). Czyta je każdy nowy wątek.
-- **Zestawy:** „zapamiętaj to jako poranny zestaw” zachowuje kroki albo układ okien, a „poranny zestaw” go odtwarza.
-  Leżą w `~/.config/dyktafon/routines.json`.
-- **Przypomnienia** przeżywają restart. Mówi je na głos i pokazuje na pasku oraz w powiadomieniu.
-- **Wątki:** po wysłaniu pracy do projektu dyktafon pilnuje tego wątku i mówi, kiedy skończył, padł albo czeka na
-  Twoją odpowiedź. Gdy dyktujesz albo ekran jest zablokowany, czeka z tym. Działa dla wątków na tym komputerze.
+- **Memory:** "remember that…" adds a sentence to `asystent/MEMORY.local.md` (not in git). Every new conversation reads it.
+- **Routines:** "remember this as my morning setup" keeps the steps or the window layout, and "morning setup" plays it.
+  They are in `~/.config/dyktafon/routines.json`.
+- **Reminders** survive a restart. They are spoken, and shown on the pill and in a notification.
+- **Threads:** after sending work to a project, Skylark watches that thread and says when it finished, failed or waits for
+  you. While you dictate or the screen is locked it holds this back. Only for threads on this computer.
 
-### Oczy, rysowanie i ręce asystenta
+### Eyes, pen and hands
 
-Asystent działa na szybkim modelu. Wszystko, co wymaga zastanowienia, oddaje mocniejszemu
-subagentowi, tak samo sprawę, która dwa razy mu nie wyszła albo o którą prosisz drugi raz.
+- **It knows your pages.** "Go to…" looks the name up in `[places]`, then in bookmarks and history (`find_page`). It never
+  guesses an address. It reads Firefox, Chrome, Chromium, Brave, Vivaldi and Edge (package, Flatpak or Snap), always from a
+  copy; only the few best matches reach the model, and addresses with tokens are left out. `browser_history = false` turns it off.
+- **It opens pages in your browser**: the default one, or `browser`.
+- **It handles windows and applications** and reads their state afterwards, so it doesn't say "done" blindly.
+- **It sees the screen.** When you give a command, the monitor under the pointer is captured and attached. The assistant opens
+  the picture only if the command is about what is on it. `desk_screens` limits which monitors exist for it. Two monitors are
+  called left and right, three left, middle and right.
+- **It writes and draws on the screen**: bubbles, circles, boxes, arrows and any SVG ("draw a cat"). Clicks pass through.
+- **It clicks and types** through uinput, with a mark where it clicks. A click waits until you let go of the mouse.
+- **It asks first, and the code makes sure of it, not the model.** A click on a button that sends, buys, publishes or deletes,
+  Enter in a messenger, a dangerous command in a terminal, and shell commands such as `rm`, `sudo` or `git push` are held
+  until you say yes, in the notification or aloud. It doesn't ask when you named the button yourself ("click Send"). These are
+  rules by name, in English and Polish (`gate.py`): they don't recognise a button without a name, so the assistant is told to
+  ask as well.
+- **On a locked screen** it doesn't click, type or take pictures.
+- **"The assistant sees the screen"** in the tray turns the pictures off (`screen_share`). They are in
+  `$XDG_RUNTIME_DIR/dyktafon/`, the last 12, until you log out. A picture the assistant looks at goes to the model like any message.
 
-- **Zna Twoje strony.** „Wejdź na…” szuka po nazwie w tabeli `[places]`, a potem w zakładkach
-  i historii (`find_page`), i wybiera stronę, na której bywasz. Adresów nie zgaduje. Czyta bazy
-  Firefoksa, Chrome, Chromium, Brave, Vivaldi i Edge (pakiet, Flatpak albo Snap), zawsze z kopii.
-  Do modelu trafia tylko kilka najlepszych trafień; adresy z tokenami są pomijane.
-  `browser_history = false` wyłącza to całkiem.
-- **Otwiera w Twojej przeglądarce**: domyślnej albo wybranej w `browser`. „Otwórz to w Chromie” też działa.
-- **Steruje oknami i aplikacjami.** „Daj Steam na lewy ekran”, „zmaksymalizuj”, „pokaż Signala”,
-  „otwórz kalkulator” (`window`, `window_list`, `open_app`). Zna stan okna po akcji, więc nie
-  mówi „zrobione” na ślepo.
-- **Widzi ekran.** Gdy trzymasz przycisk z Ctrl albo Shift, dyktafon robi zrzut monitora pod
-  kursorem w trakcie mówienia i dołącza go do polecenia. Asystent otwiera zrzut tylko wtedy, gdy
-  polecenie dotyczy tego, co widać. `desk_screens` ogranicza, które monitory dla niego istnieją
-  (domyślnie wszystkie). Dwa monitory nazywają się left i right, trzy left, middle i right.
-- **Pisze i rysuje po ekranie.** Dymki z tekstem, kółka, ramki, strzałki, podświetlenia i dowolny
-  rysunek w SVG („narysuj kotka”). Rysunki są przezroczyste dla kliknięć i same znikają.
-- **Klika i pisze.** Przyciski po nazwie (`click_on`), resztę po współrzędnych. Mysz i klawiatura przez uinput, ze znacznikiem w miejscu kliknięcia.
-  Kliknięcie czeka, aż puścisz mysz; przewijaniu mały ruch nie przeszkadza.
-- **Pyta o zgodę, i pilnuje tego kod, nie model.** Dyktafon sam zatrzymuje kliknięcie w przycisk, który wysyła,
-  kupuje, publikuje albo usuwa („Wyślij”, „Zapłać”, „Usuń”…), Enter w komunikatorze i w terminalu przy groźnym
-  poleceniu, oraz polecenia powłoki typu `rm`, `sudo`, `git push`. Nie pyta, gdy sam nazwiesz przycisk („kliknij Wyślij”).
-  Odpowiadasz w powiadomieniu albo głosem: samym przyciskiem („tak”, „nie”) lub z Ctrl/Shift, wtedy każda inna
-  wypowiedź znaczy „nie, zrób tak:…”. To reguły po nazwach (`gate.py`): przycisku bez nazwy nie rozpoznają, więc
-  asystent ma też pytać sam.
-- **Na zablokowanym ekranie** nie klika, nie pisze i nie robi zrzutów.
-- Tray: **„Asystent widzi ekran”** wyłącza zrzuty ekranu (`screen_share`). Zrzuty leżą w
-  `$XDG_RUNTIME_DIR/dyktafon/screen-*.jpg`, zostaje ostatnich 12, a znikają po wylogowaniu.
-  Zrzut, który asystent obejrzy, trafia do modelu jak każda wiadomość.
+## The tray icon
 
-Jak to jest zbudowane:
-- `dyktafon/desk.py` (w demonie): zrzuty przez D-Bus `org.kde.KWin.ScreenShot2` (~38 ms na
-  monitor), uinput, przeliczanie współrzędnych, potwierdzenia;
-- `dyktafon/kwin.py`: krótkie skrypty wykonywane w KWin (kursor, okna), wynik wraca przez D-Bus;
-  `windows.py`: lista okien, akcje, uruchamianie aplikacji z plików `.desktop`;
-- `dyktafon/browser.py`: przeglądarki, zakładki i historia; `match.py`: dopasowanie nazw odporne na
-  polskie końcówki i błędy rozpoznania;
-- `dyktafon/quick.py` (rozumie proste zdania) i `local.py` (wykonuje je); `a11y.py`: przyciski okna z AT-SPI, w osobnym
-  procesie; `hands.py`: klikanie, pisanie i numery; `gate.py`: co wymaga zgody;
-- `dyktafon/turns.py` + `hook.py`: hooki Claude Code (`asystent/.claude/settings.json`) meldują demonowi każdy krok
-  asystenta i odnoszą mu „stop”, poprawkę albo odmowę, bo polecenie `t3` nie umie przerwać tury;
-- `dyktafon/later.py`: przypomnienia, pilnowane wątki i zestawy; `hud.py`: pasek stanu;
-- `dyktafon/overlay.py`: osobny proces Qt z oknami layer-shell na monitorach;
-- `dyktafon/mcp_server.py`: serwer MCP, który przekazuje narzędzia do gniazda demona. W Claude Code
-  jest zarejestrowany w zakresie „local” dla tego repo (`install.sh`), bo T3 nie wczytuje
-  `.mcp.json` projektu. Inni dostawcy dostają go z T3 Code ([INSTALL.md](INSTALL.md), krok 3).
+A microphone with wings:
 
-## Ikona w trayu
-
-Mikrofon w skrzydłach:
-
-| ikona | stan |
+| icon | state |
 |---|---|
-| bez kropki | uśpiony, model niezaładowany |
-| pulsująca pomarańczowa kropka | ładuje model |
-| zielona / niebieska kropka | gotowy na GPU / CPU |
-| koralowa, skrzydła machają z głosem | nagrywa dyktowanie |
-| turkusowa / niebieska, skrzydła machają | nagrywa polecenie dla asystenta: nowe / ciąg dalszy |
-| fioletowa z kręcącym się łukiem | rozpoznaje / wpisuje |
-| szara, przekreślona | wstrzymany |
-| czerwona kropka z wykrzyknikiem | błąd (szczegóły w powiadomieniu i w logu) |
+| no dot | asleep, the model isn't loaded |
+| pulsing orange dot | loading the model |
+| green / blue dot | ready on the GPU / CPU |
+| coral, wings beat with your voice | recording dictation |
+| turquoise / blue, wings beat | recording a command: new / continued |
+| violet with a turning arc | transcribing / typing |
+| grey, crossed out | paused |
+| red dot with an exclamation mark | an error (details in the notification and the log) |
 
-Klik lewym: zacznij lub skończ dyktować. Klik środkowym: wstrzymaj. Menu: ostatnie dyktowania (klik kopiuje),
-wpisz ponownie, przerwij asystenta, powtórz odpowiedź, zwolnij pamięć, trzy przełączniki (mówi, widzi ekran,
-wstrzymaj) i ustawienia.
+Left click: start or stop dictating. Middle click: pause. The menu has the last dictations (a click copies one), typing the
+last one again, stopping the assistant, repeating its answer, freeing the memory, three switches and the settings.
 
-## Okno ustawień
+## Settings
 
-„Ustawienia…” w trayu, „Skylark” w menu aplikacji albo `dyktafon settings`. Strony: Start, Dyktowanie (skróty,
-język, słownik), Rozpoznawanie mowy (modele, karta graficzna), Asystent (dostawca, model, opcje), Głos, Ekran i
-prywatność, Strony i pamięć oraz Diagnostyka. Zmiana działa od razu i trafia do `config.toml`, z zachowaniem Twoich komentarzy.
+"Settings…" in the tray, "Skylark" in the application menu, or `dyktafon settings`. A change works at once and is written to
+`config.toml`, with your comments kept. All settings with comments: [config.example.toml](config.example.toml). After an edit
+by hand: `dyktafon reload`. Names and terms Whisper should spell your way go into `vocabulary`; in our tests it helped more
+than `hotwords`.
 
-## Polecenia
-
-```
-dyktafon status                  # co robi; --json dla szczegółów
-dyktafon transcribe plik.wav     # rozpoznaj plik bez wpisywania (--assistant: jak polecenie)
-dyktafon settings                # okno ustawień
-dyktafon doctor                  # czego brakuje i jak to naprawić (--json, kod 1 = coś nie działa)
-dyktafon get KLUCZ | set KLUCZ WARTOŚĆ   # jedno ustawienie, od razu
-dyktafon fetch voice|whisper [NAZWA]     # pobierz głos albo model (bez nazwy: lista)
-dyktafon toggle | cancel         # start/stop, anuluj
-dyktafon stop                    # przerwij asystenta: mowę, klikanie i jego turę
-dyktafon load gpu|cpu / unload   # załaduj / zwolnij model
-dyktafon pause | reload | quit
-systemctl --user restart dyktafon
-journalctl --user -u dyktafon -f # log (także ~/.local/state/dyktafon/dyktafon.log)
-```
-
-## Ustawienia
-
-Najprościej w oknie ustawień. Wszystkie są w `config.toml` w tym repo (z komentarzami; powstaje z
-`config.example.toml`), który system widzi jako `~/.config/dyktafon/config.toml`. Po ręcznej edycji: `dyktafon reload`.
-Wartości domyślne są w `dyktafon/config.py`. W `vocabulary` wpisz nazwy i terminy, które Whisper ma pisać po Twojemu:
-w naszych próbach dało to więcej niż `hotwords`.
-
-Własne nazwy stron, ważniejsze niż zakładki:
+Your own names for pages win over bookmarks:
 
 ```toml
 [places]
 "Home Assistant" = "http://homeassistant.local:8123/"
 ```
 
-**Twoje pliki nie trafiają do gita:** `config.toml`, `asystent/MEMORY.local.md` i `asystent/CLAUDE.local.md`. W tym ostatnim
-opisz asystentowi siebie: język, monitory, projekty i maszyny w T3, nazwy, które Whisper przekręca.
-Wspólne instrukcje są w `asystent/CLAUDE.md` i nie zawierają nic osobistego.
+**Your files stay out of git:** `config.toml`, `asystent/MEMORY.local.md` and `asystent/CLAUDE.local.md`. In the last one,
+describe yourself to the assistant: language, monitors, projects and machines in T3, names Whisper gets wrong.
 
-## Instalacja
-
-Pełny opis, krok po kroku, dla agenta: [INSTALL.md](INSTALL.md). W skrócie:
+## Commands
 
 ```
-./install.sh --system    # pakiety i dostęp do /dev/uinput (hasło administratora)
-./install.sh             # reszta: dowiązania, środowiska, modele, głos, projekt w T3, usługa
-./install.sh --gpu       # to samo i Whisper na karcie graficznej
-./install.sh --links     # tylko dowiązania (np. po przeniesieniu repo)
-./install.sh --uninstall # usuń usługę i dowiązania
+dyktafon status                  # what it is doing; --json for details
+dyktafon transcribe file.wav     # transcribe a file without typing (--assistant: as a command)
+dyktafon settings                # the settings window
+dyktafon doctor                  # what is missing and how to fix it (--json; exit code 1 = something is broken)
+dyktafon get KEY | set KEY VALUE # one setting, at once
+dyktafon fetch voice|whisper [NAME]   # download a voice or a model (no name: the list)
+dyktafon toggle | cancel         # start/stop, cancel
+dyktafon stop                    # stop the assistant: speech, clicking and its turn
+dyktafon load gpu|cpu / unload   # load / free the model
+dyktafon pause | reload | quit
+systemctl --user restart dyktafon
+journalctl --user -u dyktafon -f # the log (also ~/.local/state/dyktafon/dyktafon.log)
 ```
 
-Skrypt można uruchamiać wiele razy. Plik, który już leży w miejscu dowiązania, odkłada jako `*.bak`.
+## Installation
 
-**Przycisk myszy** (Logitech, przez Solaar): podaj nazwę myszy z `solaar show`, opcjonalnie przycisk i DPI. Reguły
-dopisują się do Twoich:
+Step by step, for an agent: [INSTALL.md](INSTALL.md). In short:
+
+```
+./install.sh --system    # packages and access to /dev/uinput (administrator's password)
+./install.sh             # the rest: links, environments, models, voice, T3 project, service
+./install.sh --gpu       # the same, and Whisper on the graphics card
+./install.sh --links     # only the links (after moving the repo)
+./install.sh --uninstall # remove the service and the links
+```
+
+It can be run any number of times. A file in the place of a link is kept as `*.bak`.
+
+**A mouse button** (Logitech, through Solaar): the mouse's name from `solaar show`, optionally the button and the DPI. The rules
+are added to yours:
 
 ```
 DYKTAFON_MOUSE="MX Vertical" DYKTAFON_MOUSE_KEY="DPI Switch" DYKTAFON_MOUSE_DPI=800 ./install.sh
 ```
 
-**Karta graficzna:** na AMD `--gpu` buduje obraz podmana z ROCm (`docker/whisper`, ok. 22 GB), na NVIDII dokłada
-biblioteki CUDA do środowiska Whispera. Drogi przez NVIDIĘ nikt jeszcze nie sprawdził na prawdziwej karcie.
+**Graphics card:** on AMD `--gpu` builds a podman image with ROCm (`docker/whisper`, ~22 GB), on NVIDIA it adds the CUDA
+libraries to Whisper's environment. Nobody has tried the NVIDIA path on a real card yet.
 
-## Pliki
+## Files
 
-Wszystko, co się pisze ręcznie, jest w tym repo. Na zewnątrz są tylko dowiązania do repo
-oraz rzeczy pobrane albo generowane.
+Everything written by hand is in this repo; outside are only links to it and things downloaded or generated.
 
-**W repo**
-
-| co | gdzie |
+| in the repo | what |
 |---|---|
-| kod demona i CLI | `dyktafon/`: `daemon.py` (tray, sesje, asystent), `backend.py` + `gpu.py` (GPU/CPU), `worker.py` (Whisper w kontenerze albo venvie), `shortcuts.py` (skróty globalne), `audio.py` (nagrywanie, frazy, dźwięki), `typer.py` (uinput), `keys.py` (Ctrl/Shift), `icons.py`, `tts.py` + `tts_worker.py` (Piper), `config.py`, `t3.py` (dostawcy i modele), `fetch.py` (pobieranie), `doctor.py` (sprawdzenie), `brand.py` (nazwa) |
-| okno ustawień | `dyktafon/settings/` (`window.py` + `qml/`) |
-| logo | `assets/` (rysuje je `icons.py`: `python3 -m dyktafon.icons assets`) |
-| obraz GPU dla AMD | `docker/whisper/Dockerfile` |
-| instalacja | `INSTALL.md` (dla agenta), `install.sh` |
-| instrukcje asystenta w T3 | `asystent/CLAUDE.md` (+ `AGENTS.md` → to samo) |
-| Twoje pliki (poza gitem) | `config.toml`, `asystent/CLAUDE.local.md`; wzory: `config.example.toml`, `asystent/CLAUDE.local.example.md` |
-| integracja z systemem | `install/`: `dyktafon` (polecenie), `dyktafon.service`, `dyktafon.desktop`, `solaar-rules.yaml`, `60-dyktafon.rules`, `requirements-*.txt` |
-| testy | `tests/` (`python3 -m unittest discover -s tests`) |
-| narzędzia asystenta | `dyktafon/desk.py`, `hands.py`, `a11y.py`, `gate.py`, `quick.py`, `local.py`, `turns.py`, `hook.py`, `later.py`, `hud.py`, `kwin.py`, `windows.py`, `browser.py`, `match.py`, `overlay.py`, `mcp_server.py`; uprawnienia w `asystent/.claude/settings.json` |
+| `dyktafon/daemon.py`, `backend.py`, `gpu.py`, `worker.py`, `audio.py`, `shortcuts.py`, `keys.py`, `typer.py`, `layout.py` | the daemon: tray and sessions, Whisper on GPU/CPU, recording, shortcuts, typing in the current keyboard layout |
+| `quick.py`, `local.py`, `match.py`, `later.py`, `hud.py` | commands without a model, reminders, routines and watched threads, the pill |
+| `desk.py`, `hands.py`, `a11y.py`, `gate.py`, `kwin.py`, `windows.py`, `browser.py`, `overlay.py` | the assistant's eyes, pen and hands, and what needs a yes |
+| `mcp_server.py`, `hook.py`, `turns.py`, `t3.py` | the way between the assistant and the daemon |
+| `tts.py`, `tts_worker.py`, `fetch.py`, `doctor.py`, `config.py`, `i18n.py` + `locale/`, `brand.py`, `icons.py` | voice, downloads, checks, settings, translations, name and logo |
+| `dyktafon/settings/` | the settings window (`window.py` + `qml/`) |
+| `asystent/` | the assistant's project: instructions (`CLAUDE.md`, `AGENTS.md` → the same) and permissions |
+| `install/`, `docker/whisper/`, `install.sh` | the service, the menu entry, rules, requirements, the GPU image |
+| `tests/` | `python3 -m unittest discover -s tests` |
 
-**Dowiązania do repo** (zakłada je `install.sh`)
-
-| w systemie | → w repo |
+| in the system | what |
 |---|---|
-| `~/.local/bin/dyktafon` | `install/dyktafon` |
-| `~/.config/systemd/user/dyktafon.service` | `install/dyktafon.service` (włączona, startuje z sesją graficzną) |
-| `~/.local/share/applications/dyktafon.desktop` | `install/dyktafon.desktop` |
-| `~/.local/share/icons/hicolor/scalable/apps/dyktafon.svg` | `assets/logo.svg` |
-| `~/.config/dyktafon/config.toml` | `config.toml` |
+| `~/.local/bin/dyktafon`, `~/.config/systemd/user/dyktafon.service`, `~/.local/share/applications/dyktafon.desktop`, `~/.local/share/icons/…/dyktafon.svg`, `~/.config/dyktafon/config.toml` | links into the repo |
+| `~/.local/share/dyktafon/` | `venv` (Whisper), `tts/` (Piper and voices) |
+| `~/.cache/dyktafon/models` | Whisper's models (`models_dir`) |
+| `~/.local/state/dyktafon/` | history, recordings, logs, the last conversation, reminders |
+| `$XDG_RUNTIME_DIR/dyktafon/` | the control socket and the pictures of the screen |
+| `~/.claude.json` | the MCP server's registration for Claude Code (`claude mcp add`, local scope) |
 
-**Poza repo** (pobierane albo generowane, nie do gita)
+## Limits
 
-| co | gdzie |
-|---|---|
-| Whisper na CPU | `~/.local/share/dyktafon/venv` (Python 3.12 + faster-whisper) |
-| Piper i głosy | `~/.local/share/dyktafon/tts/`: `piper-venv/`, `piper-voices/*.onnx`, `samples/` (próbki do porównań) |
-| Whisper na GPU | obraz z ustawienia `image`; modele w `models_dir` (domyślnie `~/.cache/dyktafon/models`) |
-| historia, nagrania, logi, dźwięki | `~/.local/state/dyktafon/`: `history.jsonl`, `clips/`, `worker-*.log`, `sounds/`, `assistant.json` (ostatni wątek asystenta), `later.json` (przypomnienia i pilnowane wątki) |
-| gniazdo sterujące | `$XDG_RUNTIME_DIR/dyktafon/dyktafon.sock` |
-| log demona | `journalctl --user -u dyktafon` |
-| ustawienia myszy | `~/.config/solaar/`: `rules.yaml` (dopisane reguły), `config.yaml` (DPI, przycisk „Przekierowany”); ustawia `install.sh` z `DYKTAFON_MOUSE` |
-| projekt i wątki w T3 | `~/.t3/userdata/` (projekt „Asystent głosowy”) |
-| rejestracja serwera MCP | `~/.claude.json` → `projects["<repo>"].mcpServers.dyktafon` (`install.sh`) |
-| zrzuty ekranu dla asystenta | `$XDG_RUNTIME_DIR/dyktafon/screen-*.jpg` (ostatnie 12) |
-
-## Wymagania i ograniczenia
-
-- Wpisuje przez `/dev/uinput` z układem **pl** (polskie litery = AltGr + litera). Inny aktywny
-  układ klawiatury pomiesza znaki.
-- Znaki spoza klawiatury zamienia na najbliższe (`„”` → `"`, `…` → `...`). Nowe linie
-  zamienia na spacje, żeby w czacie nie wysyłać wiadomości Enterem.
-- Interfejs, proste polecenia i komunikaty są po polsku. Dyktować i rozmawiać z asystentem można w innym języku.
-- Przycisk myszy działa tylko wtedy, gdy Solaar jest uruchomiony (startuje sam z sesją).
-- Sterowanie oknami, zrzuty i pozycja kursora działają tylko w KDE (KWin).
+- The text is typed with the keys of the current keyboard layout. A character the layout doesn't have becomes the nearest one
+  (`“”` → `"`, `…` → `...`, `ł` → `l`). New lines become spaces, so that a chat doesn't send the message.
+- The mouse button works only while Solaar runs (it starts with the session).
+- Windows, screenshots and the pointer's position work only in KDE (KWin).

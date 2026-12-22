@@ -9,7 +9,7 @@ Rectangle {
     property string value: ""
     signal picked(string id)
     implicitWidth: row.implicitWidth + 6; implicitHeight: 36
-    radius: 10; color: theme.field; border.color: theme.line
+    radius: 10; color: theme.field; border.color: theme.stroke
     Row {
         id: row
         x: 3; y: 3; height: parent.height - 6

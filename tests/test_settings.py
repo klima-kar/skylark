@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from dyktafon import config, gpu, shortcuts, t3, turns  # noqa: E402
+from dyktafon import config, gpu, i18n, shortcuts, t3, turns  # noqa: E402
 
 FILE = """# top
 language = "pl"  # spoken
@@ -137,12 +137,13 @@ class WithoutHooks(unittest.TestCase):
     """An agent that reports nothing (Codex) hears the user through its desktop tools."""
 
     def test_stop_and_correction(self):
+        i18n.use("en")
         steps = []
         ts = turns.Turns(on_step=lambda _t, step: steps.append(step))
         self.assertIsNone(ts.tool("open_url", {"url": "https://a.example"}))
         turn = ts.start("otwórz", "otwórz")
         self.assertIsNone(ts.tool("open_url", {"url": "https://a.example"}))
-        self.assertEqual(steps, ["Otwieram stronę: a.example"])
+        self.assertEqual(steps, ["Opening a page: a.example"])
         ts.correct("nie to")
         self.assertIn("nie to", ts.tool("open_url", {}))
         self.assertIsNone(ts.tool("open_url", {}))

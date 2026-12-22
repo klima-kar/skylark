@@ -24,6 +24,7 @@ from pathlib import Path
 from . import gpu
 from .brand import NAME
 from .config import MODEL_VRAM_GB, RUNTIME_DIR, STATE_DIR, WORKER, Config
+from .i18n import tr
 
 log = logging.getLogger("dyktafon.backend")
 
@@ -86,10 +87,10 @@ class WorkerProc:
         self.proc.wait()
         if not self.ready.is_set() and not self.error:
             tail = (STATE_DIR / f"worker-{self.kind}.log").read_text(errors="replace").strip().splitlines()
-            self.error = tail[-1] if tail else f"worker zakończył się kodem {self.proc.returncode}"
+            self.error = tail[-1] if tail else tr("the speech engine ended with code {code}", code=self.proc.returncode)
         self.dead.set()
         for q in self._replies.values():
-            q.put({"error": self.error or "worker zakończył pracę"})
+            q.put({"error": self.error or tr("the speech engine has stopped")})
         self.on_event(self, "exit")
 
     def _find_pid(self) -> int | None:
@@ -124,11 +125,11 @@ class WorkerProc:
                 self.proc.stdin.flush()
             except (BrokenPipeError, OSError) as ex:
                 self._replies.pop(rid, None)
-                raise WorkerError(f"worker {self.kind} nie odpowiada: {ex}") from ex
+                raise WorkerError(tr("the speech engine ({where}) does not answer: {error}", where=self.kind.upper(), error=ex)) from ex
         try:
             reply = q.get(timeout=timeout)
         except queue.Empty as ex:
-            raise WorkerError(f"worker {self.kind}: brak odpowiedzi po {timeout:.0f} s") from ex
+            raise WorkerError(tr("the speech engine ({where}) gave no answer in {seconds:.0f} s", where=self.kind.upper(), seconds=timeout)) from ex
         if reply.get("error"):
             raise WorkerError(reply["error"])
         return reply
@@ -170,7 +171,7 @@ class Backend:
         self.gpu: WorkerProc | None = None
         self.cpu: WorkerProc | None = None
         self.last_used = 0.0
-        self.note = "model niezaładowany"
+        self.note = tr("model not loaded")
         self.busy = 0
         self._lock = threading.RLock()
         self._stopping = False
@@ -215,14 +216,13 @@ class Backend:
                 "--compute", "int8", "--threads", str(self.cfg.cpu_threads), *self._decode_args()]
 
     def _decode_args(self) -> list[str]:
-        args = ["--language", self.cfg.language, "--beam-size", str(self.cfg.beam_size), "--prompt", self.cfg.prompt,
-                "--assistant-prompt", self.cfg.assistant_prompt]
+        args = ["--language", self.cfg.spoken, "--beam-size", str(self.cfg.beam_size), "--prompt", self.cfg.style,
+                "--assistant-prompt", self.cfg.command_style]
         if self.cfg.hotwords:
             args += ["--hotwords", *self.cfg.hotwords]
         if self.cfg.vocabulary:
             args += ["--vocabulary", *self.cfg.vocabulary]
-        # The names of the user's own pages are what commands mention: no need to list them twice.
-        if names := list(dict.fromkeys([*self.cfg.assistant_vocabulary, *self.cfg.places])):
+        if names := self.cfg.command_words:
             args += ["--assistant-vocabulary", *names]
         return args
 
@@ -237,25 +237,25 @@ class Backend:
         """What this computer lacks to run Whisper on the GPU at all; None = nothing."""
         how = gpu.runtime(self.cfg.gpu_runtime)
         if how is None:
-            return "brak obsługiwanej karty (AMD z ROCm albo NVIDIA)"
+            return tr("no supported graphics card (AMD with ROCm, or NVIDIA)")
         if how == "podman" and not gpu.image_exists(self.cfg.image):
-            return f"brak obrazu {self.cfg.image} (./install.sh --gpu)"
+            return tr("the image {image} is missing (./install.sh --gpu)", image=self.cfg.image)
         if how == "venv" and gpu.cuda_env(Path(self.cfg.cpu_python).expanduser()) is None:
-            return "brak bibliotek CUDA w środowisku Whispera (./install.sh --gpu)"
+            return tr("Whisper's environment lacks the CUDA libraries (./install.sh --gpu)")
         return None
 
     def gpu_verdict(self) -> tuple[gpu.Verdict, str | None]:
         """May the GPU take a model now, and which one: the best that fits in free VRAM."""
         if self.cfg.mode == "cpu":
-            return gpu.Verdict(False, "tryb: tylko CPU"), None
+            return gpu.Verdict(False, tr("mode: CPU only")), None
         if missing := self.gpu_missing():
             return gpu.Verdict(False, missing), None
         first: gpu.Verdict | None = None
         for name in self.gpu_models():
             if self.cfg.model_path(name) is None:
-                verdict = gpu.Verdict(False, f"brak modelu {name} w {self.cfg.models_dir}")
+                verdict = gpu.Verdict(False, tr("the model {name} is not in {folder}", name=name, folder=self.cfg.models_dir))
             elif self.cfg.mode == "gpu":
-                return gpu.Verdict(True, "tryb: tylko GPU"), name
+                return gpu.Verdict(True, tr("mode: GPU only")), name
             else:
                 need = MODEL_VRAM_GB.get(name, 5.4)
                 verdict = gpu.check(need, self.cfg.gpu_reserve_gb,
@@ -263,13 +263,13 @@ class Backend:
                 if verdict.ok:
                     return verdict, name
             first = first or verdict
-        return first or gpu.Verdict(False, "brak modelu GPU"), None
+        return first or gpu.Verdict(False, tr("no model for the GPU")), None
 
     def _start(self, kind: str, model: str | None = None) -> WorkerProc | None:
         model = model or (self.cfg.gpu_model if kind == "gpu" else self.cfg.cpu_model)
         argv = self._gpu_argv(model) if kind == "gpu" else self._cpu_argv(model)
         if argv is None:
-            self.note = f"nie da się uruchomić {kind.upper()} ({model}): brak modelu lub środowiska"
+            self.note = tr("cannot start on the {where} ({model}): the model or its environment is missing", where=kind.upper(), model=model)
             return None
         log.info("starting %s worker (%s): %s", kind, model, " ".join(argv))
         env = gpu.cuda_env(Path(self.cfg.cpu_python).expanduser()) if kind == "gpu" and argv[0] != "podman" else None
@@ -285,7 +285,7 @@ class Backend:
         with self._lock:
             if event == "ready":
                 log.info("%s worker ready in %.1f s", w.kind, w.load_s or 0)
-                self.note = f"{w.kind.upper()} gotowe: {w.model} ({w.load_s:.1f} s ładowania)"
+                self.note = tr("{where} ready: {model} (loaded in {seconds:.1f} s)", where=w.kind.upper(), model=w.model, seconds=w.load_s)
                 if w.kind == "gpu" and self.cpu and self.busy == 0:
                     self._unload("cpu")
             elif event == "exit":
@@ -297,8 +297,8 @@ class Backend:
                     return
                 if not self._stopping and w.error:
                     log.warning("%s worker died: %s", w.kind, w.error)
-                    self.note = f"{w.kind.upper()} padło: {w.error}"
-                    self.notify(f"{NAME}: błąd modelu", f"{w.kind.upper()}: {w.error}")
+                    self.note = tr("{where} failed: {error}", where=w.kind.upper(), error=w.error)
+                    self.notify(f"{NAME}: {tr('model error')}", f"{w.kind.upper()}: {w.error}")
         self.on_change()
 
     def _unload(self, kind: str, why: str | None = None) -> None:
@@ -337,13 +337,14 @@ class Backend:
             if kind == "gpu" and self.gpu is None:
                 verdict, model = self.gpu_verdict()
                 if not verdict.ok:
-                    self.notify(f"{NAME}: GPU niedostępne", verdict.reason)
+                    self.notify(f"{NAME}: {tr('GPU not available')}", verdict.reason)
                     return
                 self._start("gpu", model)
             elif kind == "cpu" and self.cpu is None:
                 self._start("cpu")
 
-    def unload_all(self, why: str = "model zwolniony") -> None:
+    def unload_all(self, why: str = "") -> None:
+        why = why or tr("model unloaded")
         with self._lock:
             self._unload("gpu", why)
             self._unload("cpu", why)
@@ -362,8 +363,8 @@ class Backend:
                 except WorkerError as ex:
                     log.warning("%s transcription failed: %s", w.kind, ex)
                     with self._lock:
-                        self._unload(w.kind, f"{w.kind.upper()} zawiodło: {ex}")
-            raise WorkerError("nie udało się rozpoznać mowy (3 próby)")
+                        self._unload(w.kind, tr("{where} failed: {error}", where=w.kind.upper(), error=ex))
+            raise WorkerError(tr("the speech could not be recognized (3 tries)"))
         finally:
             with self._lock:
                 self.busy -= 1
@@ -392,7 +393,7 @@ class Backend:
             for w in (g, c):
                 if w and w.wait_ready(0.05):
                     return w
-        raise WorkerError("model nie załadował się w 2 minuty")
+        raise WorkerError(tr("the model did not load in 2 minutes"))
 
     # ---- background ----------------------------------------------------------------------
 
@@ -409,18 +410,18 @@ class Backend:
                     why = None
                     if self.gpu.ready.is_set() and foreign:
                         names = ", ".join(gpu.process_name(p) for p in sorted(foreign))
-                        why = f"ustąpiłem GPU: {names}"
+                        why = tr("left the GPU to: {names}", names=names)
                     elif gpu.lock_held(Path(self.cfg.gpu_lock).expanduser()):
-                        why = "ustąpiłem GPU innemu zadaniu (gpu_lock)"
+                        why = tr("left the GPU to another job (gpu_lock)")
                     elif v and v[1] - v[0] < VRAM_PANIC_GB:
-                        why = f"ustąpiłem GPU: brakuje VRAM ({v[1] - v[0]:.1f} GB wolne)"
+                        why = tr("left the GPU: little VRAM ({free:.1f} GB free)", free=v[1] - v[0])
                     if why and self.busy == 0:
                         self._unload("gpu", why)
-                        self.notify(f"{NAME} zwolnił GPU", why + " - następne dyktowanie pójdzie na CPU")
+                        self.notify(tr("{name} has left the GPU", name=NAME), tr("{why}. The next dictation runs on the CPU.", why=why))
                         changed = True
                 idle = time.monotonic() - self.last_used
-                if (self.gpu or self.cpu) and self.busy == 0 and idle > self.cfg.idle_unload_minutes * 60:
-                    self.unload_all(f"zwolniony po {self.cfg.idle_unload_minutes:g} min bezczynności")
+                if (self.gpu or self.cpu) and self.busy == 0 and 0 < self.cfg.idle_unload_minutes * 60 < idle:
+                    self.unload_all(tr("unloaded after {minutes:g} idle minutes", minutes=self.cfg.idle_unload_minutes))
                     changed = True
             if changed or self.gpu or self.cpu:
                 self.on_change()
@@ -435,7 +436,7 @@ class Backend:
             model = {"gpu": self.gpu, "cpu": self.cpu}.get(active or "")
             model = model.model if model else None
             unload_in = None
-            if self.gpu or self.cpu:
+            if (self.gpu or self.cpu) and self.cfg.idle_unload_minutes > 0:
                 unload_in = max(0.0, self.cfg.idle_unload_minutes * 60 - (time.monotonic() - self.last_used))
             return Status(g, c, active, model, unload_in, self.note)
 

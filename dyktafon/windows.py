@@ -33,7 +33,7 @@ return workspace.stackingOrder.filter(function (w) {
 _ACT = """
 var id = %(id)s, action = %(action)s, screen = %(screen)s;
 var w = workspace.windowList().filter(function (c) { return String(c.internalId) === id; })[0];
-if (!w) throw "okno już nie istnieje";
+if (!w) throw "the window is gone";
 if (action === "close") { w.closeWindow(); return true; }
 if (action === "minimize") { w.minimized = true; return true; }
 w.minimized = false;
@@ -41,7 +41,7 @@ var half = action === "left_half" || action === "right_half";
 if (w.fullScreen && (screen || half || action === "restore")) w.fullScreen = false;
 if (screen && w.output.name !== screen) {
   var s = workspace.screens.filter(function (o) { return o.name === screen; })[0];
-  if (!s) throw "nie ma monitora " + screen;
+  if (!s) throw "there is no monitor " + screen;
   workspace.sendClientToScreen(w, s);
 }
 if (action === "restore" || half) w.setMaximize(false, false);
@@ -72,8 +72,9 @@ def _app_dirs() -> list[Path]:
     return [Path(d) / "applications" for d in dict.fromkeys([str(home), *system, *extra]) if d]
 
 
-def apps(language: str = "pl") -> list[App]:
-    """Installed applications (their .desktop files), the user's own ones first."""
+def apps(*languages: str) -> list[App]:
+    """Installed applications (their .desktop files), the user's own ones first. Each is known by its names in
+    English and in ``languages``; the last of these is the one shown."""
     found: dict[str, App] = {}
     hidden: set[str] = set()
     for folder in _app_dirs():
@@ -90,16 +91,18 @@ def apps(language: str = "pl") -> list[App]:
             if e.get("Type") != "Application" or "true" in (e.get("NoDisplay", "").lower(), e.get("Hidden", "").lower()):
                 hidden.add(app_id)
                 continue
-            names = [e.get("Name", app_id), e.get(f"Name[{language}]", "")]
-            found[app_id] = App(app_id, names[1] or names[0], " ".join(names), e.get("StartupWMClass", ""))
-            found[app_id].search += "\n" + " ".join(
-                e.get(k, "") for k in ("GenericName", f"GenericName[{language}]", "Keywords", f"Keywords[{language}]"))
+            def said(key: str, entry=e) -> list[str]:
+                return list(dict.fromkeys(v for v in (entry.get(key), *(entry.get(f"{key}[{x}]") for x in languages)) if v))
+
+            name = next((e[k] for x in reversed(languages) if (k := f"Name[{x}]") in e), e.get("Name", app_id))
+            found[app_id] = App(app_id, name, " ".join(said("Name") or [app_id]) + "\n" + " ".join(
+                said("GenericName") + said("Keywords")), e.get("StartupWMClass", ""))
     return list(found.values())
 
 
-def find_apps(query: str, language: str = "pl") -> list[tuple[float, App]]:
+def find_apps(query: str, *languages: str) -> list[tuple[float, App]]:
     out = []
-    for a in apps(language):
+    for a in apps(*languages):
         name, _, extra = a.search.partition("\n")
         s = max(score(query, name), 0.95 * score(query, a.id), 0.7 * score(query, extra))
         if s >= 0.6:

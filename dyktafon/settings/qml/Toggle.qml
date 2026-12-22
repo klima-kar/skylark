@@ -18,10 +18,11 @@ T.Switch {
             width: t.checked ? 20 : 14; height: width; radius: width / 2
             anchors.verticalCenter: parent.verticalCenter
             x: t.checked ? parent.width - width - 3 : 6
-            color: t.checked ? t.theme.accentInk : t.theme.soft
+            color: t.checked ? "white" : t.theme.soft
             Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
             Behavior on width { NumberAnimation { duration: 140 } }
         }
     }
+    HoverHandler { cursorShape: Qt.PointingHandCursor }
     Focus { shown: t.visualFocus; radius: 16 }
 }

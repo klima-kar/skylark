@@ -749,7 +749,7 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
         {
             "name": "find_page",
             "description": (
-                "Find one of the user's own pages by name ('Home Assistant', 'poczta', 'the forum I read "
+                "Find one of the user's own pages by name ('Home Assistant', 'mail', 'the forum I read "
                 "yesterday') in their saved addresses, bookmarks and browsing history. Use it FIRST whenever "
                 "they name a page or service without an address. open=true opens the best match at once when it "
                 "clearly wins, else it returns candidates for open_url."
@@ -778,8 +778,8 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
             "description": (
                 "Do something with an open window: focus (bring to the front), move (to a monitor), maximize, "
                 "restore, minimize, fullscreen, left_half, right_half, close. A monitor can be given with any of "
-                "them. \"On the left screen\" (na lewy ekran) = move with monitor left; the halves only when they "
-                "say half (na lewą połowę). The window also comes to the front, and its state afterwards is returned. No need to call "
+                "them. \"On the left screen\" = move with monitor left; the halves only when they "
+                "say half (\"on the left half\"). The window also comes to the front, and its state afterwards is returned. No need to call "
                 "window_list or take a screenshot first. Never drag windows with the mouse or script KWin yourself."
             ),
             "inputSchema": {
@@ -799,7 +799,7 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
         {
             "name": "open_app",
             "description": (
-                "Show an installed application by name ('Steam', 'kalkulator', 'przeglądarka'): brings its window "
+                "Show an installed application by name ('Steam', 'calculator', 'browser', in the user's language too): brings its window "
                 "to the front if it runs, else starts it and waits for the window; with monitor, puts it there. "
                 "Use it instead of the application menu or a shell command."
             ),
@@ -902,9 +902,9 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
         {
             "name": "routine",
             "description": (
-                "Named sets of steps the user starts by saying the name ('poranny zestaw'), without you. "
-                "op=save with from_windows=true stores the applications open now and their monitors ('zapamiętaj to "
-                "jako…'); steps add more or replace that. Steps: {action: open_app, app, monitor, then: maximize|"
+                "Named sets of steps the user starts by saying the name ('morning setup'), without you. "
+                "op=save with from_windows=true stores the applications open now and their monitors ('remember "
+                "this as…'); steps add more or replace that. Steps: {action: open_app, app, monitor, then: maximize|"
                 "fullscreen|left_half|right_half}, {action: window, window, do, monitor}, {action: open_url, url}, "
                 "{action: find_page, query}, {action: volume, level}, {action: say, text}, {action: keys, combo}, "
                 "{action: type, text}, {action: click_on, name, window}, {action: wait, seconds}. To change one: "

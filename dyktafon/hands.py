@@ -16,6 +16,7 @@ import time
 from . import gate
 from .a11y import Controls, ControlsError
 from .desk import Desk, DeskError
+from .i18n import tr
 from .match import score, words
 
 log = logging.getLogger("dyktafon.hands")
@@ -77,14 +78,14 @@ class Hands:
             for step in steps:
                 try:
                     if self._stops != stops:
-                        raise Refused("użytkownik powiedział stop: przerwano, nie rób nic więcej")
+                        raise Refused("the user said stop: interrupted, do nothing more")
                     if not by_user and (why := self.busy()):
                         raise Refused(why)
                     if mouse and step.get("action") not in ("wait", "open_url"):
                         now = self.desk.cursor_global()
                         if now and max(abs(now[0] - mouse[0]), abs(now[1] - mouse[1])) > TAKEOVER:
-                            raise Refused("użytkownik przejął mysz: przerwano. Spójrz na ekran, zanim zrobisz coś dalej, "
-                                          "a jeśli nie wiadomo, czego chce, zapytaj")
+                            raise Refused("the user has taken the mouse: interrupted. Look at the screen before you do anything else, "
+                                          "and if it is not clear what they want, ask")
                     note = self._step(step, by_user, stops)
                     if note:
                         notes.append(note)
@@ -105,11 +106,11 @@ class Hands:
         elif act == "click_on":
             c = self.click_on(str(step.get("name") or ""), step.get("window"), step.get("role"), step.get("nth"),
                               str(step.get("button") or "click"), by_user)
-            return f"clicked {c['role']} „{c['name']}”"
+            return f"clicked {c['role']} “{c['name']}”"
         elif act == "type":
             text = str(step.get("text") or "")
             if not self.typer.type(text, self.cfg.type_delay_ms):
-                raise Refused("wpisywanie przerwane" if self._stops != stops else "nie udało się wpisać")
+                raise Refused(tr("typing was interrupted") if self._stops != stops else tr("the text could not be typed"))
             self._typed += text
             if step.get("press_enter"):
                 self._keys("enter", by_user)
@@ -122,7 +123,7 @@ class Hands:
             while (left := end - time.monotonic()) > 0 and self._stops == stops:
                 time.sleep(min(left, 0.1))
         else:
-            raise Refused(f"nieznany krok: {act!r}")
+            raise Refused(f"unknown step: {act!r}")
         return None
 
     @staticmethod
@@ -136,19 +137,19 @@ class Hands:
         if not by_user:
             active = next((w for w in self.desk.windows.list() if w["active"]), None)
             if risk := gate.risky_combo(c):
-                self._ask(risk, f"Asystent chce nacisnąć {combo}: {risk}. Pozwolić?")
+                self._ask(risk, tr("The assistant wants to press {combo}: {risk}. Allow it?", combo=combo, risk=tr(risk)))
             elif enter and gate.is_terminal(active) and (
                     gate.risky_shell(self._typed) or self._typed == "\x00"):
                 known = self._typed != "\x00"
-                self._ask("polecenie", "Asystent chce uruchomić w terminalu polecenie, które coś zmienia. Pozwolić?"
-                          if known else "Asystent chce powtórzyć polecenie z historii terminala. Pozwolić?",
+                self._ask("command", tr("The assistant wants to run a command in the terminal that changes something. Allow it?")
+                          if known else tr("The assistant wants to repeat a command from the terminal's history. Allow it?"),
                           self._typed if known else "")
             elif enter and gate.is_chat(active):
-                self._ask("wysłanie", f"Asystent chce wysłać wiadomość w {active['title'][:60]}. Pozwolić?", self._typed)
+                self._ask("sending", tr("The assistant wants to send a message in {window}. Allow it?", window=active['title'][:60]), self._typed)
             elif enter and active and (c == "enter" or c == "return"):
                 focused = next((x for x in self._quietly(active) if x.get("focused") and not x.get("edit")), None)
                 if focused and (risk := gate.risky_name(focused["name"])):
-                    self._ask(risk, f"Asystent chce nacisnąć „{focused['name']}”. Pozwolić?")
+                    self._ask(risk, tr("The assistant wants to press “{name}”. Allow it?", name=focused['name']))
         self._done(self.desk.combo(combo))
         if enter or c in ("esc", "ctrl+c", "ctrl+u"):
             self._typed = ""
@@ -162,10 +163,10 @@ class Hands:
         if query and query.strip().lower() != "active":
             found = [w for w in self.desk.windows.find(query) if not w["minimized"]]
             if not found:
-                raise Refused(f"nie ma otwartego okna „{query}”")
+                raise Refused(tr("there is no open window “{name}”", name=query))
             return found[0]
         if not wins:
-            raise Refused("nie ma żadnego otwartego okna")
+            raise Refused(tr("no window is open"))
         return next((w for w in wins if w["active"]), wins[0])
 
     def _quietly(self, window: dict) -> list[dict]:
@@ -189,7 +190,7 @@ class Hands:
 
     def _check_control(self, c: dict, w: dict) -> None:
         if not c.get("edit") and (risk := gate.risky_name(c["name"])) and not gate.named_by_user(self.said(), c["name"]):
-            self._ask(risk, f"Asystent chce kliknąć „{c['name'][:60]}” w oknie {w['title'][:60]}. Pozwolić?")
+            self._ask(risk, tr("The assistant wants to click “{name}” in {window}. Allow it?", name=c['name'][:60], window=w['title'][:60]))
 
     def _ask(self, risk: str, question: str, detail: str = "") -> None:
         if self.use_grant():
@@ -197,9 +198,9 @@ class Hands:
         log.info("gate (%s): %s", risk, question)
         r = self.desk.confirm(question, 30, detail=detail.strip()[:300])
         if r["answer"] != "yes":
-            said = f" Powiedział: „{r['said']}”." if r.get("said") else ""
-            raise Refused("użytkownik nie odpowiedział na pytanie o zgodę: nie zrobiono tego" if r["answer"] == "timeout" else
-                          f"użytkownik się nie zgodził: nie zrobiono tego i nie próbuj inną drogą.{said}")
+            said = f" They said: “{r['said']}”." if r.get("said") else ""
+            raise Refused("the user did not answer the question: this was not done" if r["answer"] == "timeout" else
+                          f"the user did not allow it: this was not done, and do not try it another way.{said}")
 
     def _describe(self, c: dict) -> dict:
         out = {k: c[k] for k in ("role", "name", "edit", "checked", "selected", "focused", "disabled") if k in c}
@@ -234,7 +235,7 @@ class Hands:
                  button: str = "click", by_user: bool = False) -> dict:
         """Click the control with this name. Several equally good ones: Refused, with the list."""
         if not words(name):
-            raise Refused("podaj nazwę tego, co kliknąć")
+            raise Refused("give the name of what to click")
         w = self._window(window)
         kind = (role or "").lower()
         t0 = time.monotonic()
@@ -245,22 +246,22 @@ class Hands:
         ranked = sorted(((name_score(name, c["name"]), i) for i, c in enumerate(all_)), key=lambda t: (-t[0], t[1]))
         best = [(s, all_[i]) for s, i in ranked if s >= 0.55]
         if not best:
-            some = ", ".join(f"„{c['name'][:40]}”" for c in all_[:25] if c["name"])
-            raise Refused(f"w oknie {w['title'][:60]} nie ma „{name}”. Są tam między innymi: {some or 'żadne nazwane'}")
+            some = ", ".join(f"“{c['name'][:40]}”" for c in all_[:25] if c["name"])
+            raise Refused(tr("{window} has no “{name}”. Among others it has: {names}", window=w['title'][:60], name=name, names=some or '–'))
         same = [c for s, c in best if best[0][0] - s < 0.05]
         if nth:
             if nth > len(same):
-                raise Refused(f"pasujących jest tylko {len(same)}")
+                raise Refused(f"only {len(same)} match")
             c = same[nth - 1]
         elif len(same) > 1 or (best[0][0] < 0.75 and len(best) > 1):
             some = same if len(same) > 1 else [c for _, c in best]
-            raise Ambiguous("pasuje kilka: " + "; ".join(
-                f"{i}. {c['role']} „{c['name'][:50]}”" + (f" ({d['monitor']} {d['x']},{d['y']})" if "x" in (d := self._describe(c)) else "")
-                for i, c in enumerate(some[:12], 1)) + ". Podaj pełniejszą nazwę albo nth", w, some)
+            raise Ambiguous("several match: " + "; ".join(
+                f"{i}. {c['role']} “{c['name'][:50]}”" + (f" ({d['monitor']} {d['x']},{d['y']})" if "x" in (d := self._describe(c)) else "")
+                for i, c in enumerate(some[:12], 1)) + ". Give a fuller name or nth", w, some)
         else:
             c = best[0][1]
         if c.get("disabled"):
-            raise Refused(f"„{c['name']}” jest teraz nieaktywne")
+            raise Refused(tr("“{name}” is disabled now", name=c['name']))
         if not by_user:
             self._check_control(c, w)
         self._click(w, c, button)
@@ -271,7 +272,7 @@ class Hands:
             self.desk.windows.act(w["id"], "focus")
         at = self.desk.to_image(c["x"] + c["w"] / 2, c["y"] + c["h"] / 2)
         if at is None:
-            raise Refused("to jest na monitorze, którego asystent nie używa")
+            raise Refused(tr("this is on a monitor the assistant does not use"))
         m, x, y = at
         k = m.scale
         box = {"type": "box", "monitor": m.alias, "color": "violet", "x": (c["x"] - m.x) * k, "y": (c["y"] - m.y) * k,
@@ -296,10 +297,10 @@ class Hands:
         found = [c for c in found if self.desk.to_image(c["x"] + c["w"] / 2, c["y"] + c["h"] / 2)][:300]
         found.sort(key=lambda c: (round((c["y"] + c["h"] / 2) / 24), c["x"]))  # as one reads
         if not found:
-            raise Refused("w tym oknie nie widzę nic do kliknięcia")
+            raise Refused(tr("there is nothing to click in this window"))
         ov = self.desk.overlay()
         if ov is None:
-            raise Refused("rysowanie na ekranie nie działa")
+            raise Refused(tr("drawing on the screen does not work"))
         ov.show([{"type": "tags", "tags": [[c["x"], c["y"] - 4, str(i)] for i, c in enumerate(found, 1)]}],
                 seconds=NUMBERS_S, tag="numbers")
         self._numbers = (time.monotonic(), w, found)
@@ -311,15 +312,15 @@ class Hands:
 
     def click_number(self, n: int) -> dict:
         if not self.numbers_shown:
-            raise Refused("na ekranie nie ma numerów")
+            raise Refused(tr("there are no numbers on the screen"))
         assert self._numbers
         _, w, found = self._numbers
         if not 1 <= n <= len(found):
-            raise Refused(f"numery są od 1 do {len(found)}")
+            raise Refused(tr("the numbers go from 1 to {last}", last=len(found)))
         self.hide_numbers()
         now = next((x for x in self.desk.windows.list() if x["id"] == w["id"]), None)
         if now is None or (now["x"], now["y"]) != (w["x"], w["y"]):
-            raise Refused("okno się zmieniło: pokaż numery jeszcze raz")
+            raise Refused(tr("the window has changed: show the numbers again"))
         self._click(now, found[n - 1])
         return found[n - 1]
 

@@ -1,7 +1,8 @@
-"""Microphone capture (pw-record, the default source) and the start/stop sounds."""
+"""Microphone capture (pw-record) and the start/stop sounds."""
 
 from __future__ import annotations
 
+import json
 import math
 import shutil
 import subprocess
@@ -14,8 +15,21 @@ from pathlib import Path
 
 import numpy as np
 
+from .i18n import tr
+
 RATE = 16000
 CHUNK = 320  # 20 ms
+
+
+def microphones() -> list[tuple[str, str]]:
+    """PipeWire's inputs: (name for the settings, what people call it)."""
+    try:
+        nodes = json.loads(subprocess.run(["pw-dump"], capture_output=True, timeout=5).stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    props = [((o.get("info") or {}).get("props") or {}) for o in nodes if isinstance(o, dict)]
+    return [(p["node.name"], p.get("node.description") or p["node.name"]) for p in props
+            if p.get("media.class") in ("Audio/Source", "Audio/Source/Virtual") and p.get("node.name")]
 
 
 class Recorder:
@@ -37,7 +51,9 @@ class Recorder:
         pause_s: float = 0.7,
         min_phrase_s: float = 0.75,
         max_phrase_s: float = 25.0,
+        source: str = "",
     ):
+        self.source = source  # PipeWire's name of a microphone; "" (or one that is unplugged) = the default one
         self.max_seconds = max_seconds
         self.on_level = on_level
         self.on_limit = on_limit
@@ -58,7 +74,7 @@ class Recorder:
         self.started = time.monotonic()
         self._proc = subprocess.Popen(
             ["pw-record", "--rate", str(RATE), "--channels", "1", "--format", "f32",
-             "--latency", "20ms", "--media-role", "Communication", "--raw", "-"],
+             "--latency", "20ms", "--media-role", "Communication", "--raw", *(["--target", self.source] if self.source else []), "-"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -110,7 +126,7 @@ class Recorder:
                 self.on_limit()
         if self._proc.wait() not in (0, -15) and not self._chunks:
             err = self._proc.stderr.read().decode(errors="replace").strip() if self._proc.stderr else ""
-            self.error = err or f"pw-record zakończył się kodem {self._proc.returncode}"
+            self.error = err or tr("pw-record ended with code {code}", code=self._proc.returncode)
 
     def _slice(self, start: int, end: int) -> np.ndarray:
         audio = np.concatenate(self._chunks) if self._chunks else np.zeros(0, dtype=np.float32)

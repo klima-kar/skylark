@@ -2,7 +2,8 @@
 
 You are installing a voice dictation daemon and a voice assistant on the user's own computer. The
 command, service and folders are called `dyktafon`; people see the name Skylark. Talk to the user in
-their language; the program's own interface is Polish.
+their language. The program speaks English and Polish and takes the system's language (English when it is
+any other); what they speak and the assistant's voice follow it until you set them.
 
 Every step can be run again. `dyktafon doctor` tells what is still missing and how to fix it: when
 something goes wrong, run it first.
@@ -13,8 +14,8 @@ something goes wrong, run it first.
   `KDE wayland`. GNOME, X11 and others will not work: windows, screenshots and shortcuts go through KWin.
   Another distribution with Plasma 6: install the counterparts of `RPMS` and `COMMANDS` from
   `dyktafon/doctor.py` yourself and skip `--system`'s packages.
-- **The keyboard layout must be Polish (programmer's), first on the list.** The text is typed as key
-  presses in that layout; with another one, letters such as ą and some symbols come out wrong.
+- **The keyboard layout must have the letters of the user's language.** The text is typed as key presses in
+  the layout in use: with a plain US one, Polish "ą" comes out as "a" and Cyrillic not at all. `doctor` checks it.
 - ~4 GB of disk for the CPU version; 25 GB more for an AMD card, ~5 GB more for NVIDIA.
 - **The assistant (optional)** needs [T3 Code](https://t3.codes) with a provider signed in (Claude,
   Codex, ...). It uses that subscription; there is no API key anywhere. Dictation works without it.
@@ -27,8 +28,9 @@ Put the repo somewhere permanent before you start: everything is linked to it. A
 1. **How do they want to start speaking?** Keyboard shortcuts held while speaking (default:
    Meta+Alt+Space dictates, Meta+Alt+N gives the assistant a new command, Meta+Alt+M continues), or a
    button on a Logitech mouse?
-2. **Which language do they speak?** (default Polish). The assistant answers in it, but the instant
-   commands that need no model ("przewiń w dół") exist only in Polish.
+2. **Which language do they speak**, if not the system's? The assistant answers in it, and there are voices for
+   English, Polish, German, Ukrainian, Czech, Spanish and French. The instant commands that need no model
+   ("scroll down") exist in English and Polish; in another language the assistant does them, a few seconds slower.
 3. **Do they have an AMD or NVIDIA card**, and may the model use it? (~1 s per sentence instead of ~4 s;
    3–6 GB of VRAM while in use.) Check yourself: `/dev/kfd` exists (AMD), `nvidia-smi` runs (NVIDIA).
 4. **Do they want the assistant?** With which provider and model? Default: Claude, Sonnet 5.6, low effort.
@@ -50,10 +52,11 @@ and in once.
 Settings that differ from the defaults go in before the main step, so that it downloads the right things:
 
 ```sh
-dyktafon set language en                      # "auto" detects it
-dyktafon set prompt "Dictated text."          # a style hint, in the language they speak
-dyktafon set assistant_prompt "A command for the voice assistant."
-dyktafon set tts_voice en_US-lessac-medium    # names: dyktafon fetch voice
+dyktafon set ui_language en                   # the program's texts, when not the system's: en or pl
+dyktafon set language de                      # what they speak, when not the same; "auto" guesses each time
+dyktafon set prompt "Diktierter Text."        # a style hint in that language; only English and Polish have one built in
+dyktafon set assistant_prompt "Ein Befehl für den Sprachassistenten."
+dyktafon set tts_voice en_GB-alba-medium      # another voice than the language's default; names: dyktafon fetch voice
 dyktafon set shortcut_dictate Meta+Alt+Space  # "" = none
 dyktafon set assistant_enabled false          # dictation only
 ```
@@ -74,7 +77,7 @@ the old file stays beside it. Then clear the shortcuts they don't want (`dyktafo
 
 ## 3. Provider and model
 
-List what T3 Code has: `dyktafon settings` → Asystent, or
+List what T3 Code has: `dyktafon settings` → Assistant, or
 
 ```sh
 python3 -I -c 'import sys; sys.path.insert(0, "."); from dyktafon import t3
@@ -118,8 +121,8 @@ user's windows:
 
 ```sh
 dyktafon transcribe some.wav                       # any WAV with speech: prints the text
-dyktafon ask "która jest godzina"                  # the assistant answers (this one without a model)
-dyktafon ask "powiedz, ile mam otwartych okien"    # goes through T3 Code
+dyktafon ask "what time is it"                     # answered aloud, without a model
+dyktafon ask "tell me how many windows are open"   # goes through T3 Code (ask in the user's language)
 ```
 
 Last, ask the user to hold the shortcut in a text field and say a sentence, and to restart Firefox or
@@ -132,7 +135,9 @@ Chrome once (buttons can then be clicked by name). Show them the tray icon and `
 | anything | `dyktafon doctor`, then `journalctl --user -u dyktafon -n 50` |
 | the shortcut does nothing | doctor names a shortcut another program holds: choose another in `dyktafon settings` |
 | text doesn't appear | `/dev/uinput` is not writable: `./install.sh --system`, then log in again |
-| ą, ę or symbols are wrong | the first keyboard layout is not Polish |
+| accented letters come out plain or are missing | the keyboard layout doesn't have them: add one that does, in System Settings → Keyboard |
+| it hears another language | `dyktafon get language`; "" follows the program's language |
+| it doesn't hear anything | the microphone: settings → Dictation, there is a list of them |
 | Whisper stays on the CPU | the tray menu gives the reason: too little free VRAM, a game, another GPU job |
 | the NVIDIA model doesn't start | `~/.local/state/dyktafon/worker-*.log`; `dyktafon set mode cpu` keeps dictation working. This path was written without an NVIDIA card at hand: expect to look into it |
 | the assistant doesn't answer | is T3 Code running and the provider signed in there? |

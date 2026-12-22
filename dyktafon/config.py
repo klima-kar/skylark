@@ -9,6 +9,9 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from . import i18n
+from .i18n import tr
+
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "dyktafon"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "dyktafon"
@@ -32,20 +35,32 @@ DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) /
 VOICES_DIR = DATA_DIR / "tts/piper-voices"
 # Settings of older versions that no longer do anything.
 RETIRED = {"t3_appimage"}
+# What the settings left empty mean in each language (others use the English ones). A style hint in the
+# language spoken is what makes Whisper punctuate; the words are the ones commands are made of.
+STYLE = {"en": "Dictated text with correct punctuation and capitalization.",
+         "pl": "Dyktowany tekst z poprawną interpunkcją i polskimi znakami.", "": ""}
+COMMAND_STYLE = {"en": "A command for the voice assistant.", "pl": "Polecenie dla asystenta głosowego.", "": ""}
+COMMAND_WORDS = {
+    "en": ["open", "scroll down", "move the window", "click", "screenshot", "Firefox", "Chrome", "Steam", "Home Assistant", "YouTube",
+           "KDE", "Wayland", "CLI", "yes", "no"],
+    "pl": ["otwórz", "przescrolluj", "przenieś okno", "kliknij", "zrzut ekranu", "Firefox", "Chrome", "Steam", "Home Assistant", "YouTube",
+           "KDE", "Wayland", "CLI", "tak", "nie"],
+    "": ["Firefox", "Chrome", "Steam", "Home Assistant", "YouTube", "KDE", "Wayland", "CLI"]}
 
 
 @dataclass
 class Config:
-    language: str = "pl"
+    ui_language: str = "auto"
+    language: str = ""
     mode: str = "auto"
     gpu_model: str = "large-v3"
     gpu_fallback_model: str = "large-v3-turbo"
     cpu_model: str = "large-v3-turbo"
     idle_unload_minutes: float = 30
     gpu_reserve_gb: float = 1.5
-    assistant_prompt: str = "Polecenie dla asystenta głosowego."
+    assistant_prompt: str = ""
     assistant_vocabulary: list[str] = field(default_factory=list)
-    prompt: str = "Dyktowany tekst z poprawną interpunkcją i polskimi znakami."
+    prompt: str = ""
     vocabulary: list[str] = field(default_factory=list)
     hotwords: list[str] = field(default_factory=list)
     beam_size: int = 1
@@ -74,13 +89,14 @@ class Config:
     accessibility: bool = True
     desk_screens: list[str] = field(default_factory=list)
     tts_enabled: bool = True
-    tts_voice: str = "pl_PL-justyna_wg_glos-medium"
+    tts_voice: str = ""
     tts_speed: float = 2.0
     tts_volume: float = 0.6
     tts_python: str = "~/.local/share/dyktafon/tts/piper-venv/bin/python"
     tts_max_wait_minutes: float = 20
     trailing_space: bool = True
     type_delay_ms: float = 0.8
+    microphone: str = ""
     sounds: bool = True
     sound_volume: float = 0.25
     min_record_seconds: float = 0.35
@@ -92,11 +108,61 @@ class Config:
     cpu_python: str = "~/.local/share/dyktafon/venv/bin/python"
     gpu_lock: str = ""
 
+    # ---- settings left empty follow the language ----
+
+    @property
+    def ui(self) -> str:
+        """The language of the program's texts."""
+        return self.ui_language if self.ui_language in i18n.languages() else i18n.system()
+
+    @property
+    def spoken(self) -> str:
+        """What Whisper listens for: a language's code or "auto"."""
+        return self.language or self.ui
+
+    @property
+    def user_language(self) -> str:
+        """The language the user speaks, as far as the settings tell."""
+        return self.ui if self.spoken == "auto" else self.spoken
+
+    def _by_language(self, table: dict):
+        """English is a hint for English only: in another language it would pull Whisper towards it."""
+        return table[self.spoken if self.spoken in table else ""]
+
+    @property
+    def style(self) -> str:
+        """Whisper's style hint; one of ours in another language than spoken now does not count as chosen."""
+        return self.prompt if self.prompt not in STYLE.values() else self._by_language(STYLE)
+
+    @property
+    def command_style(self) -> str:
+        return self.assistant_prompt if self.assistant_prompt not in COMMAND_STYLE.values() else self._by_language(COMMAND_STYLE)
+
+    @property
+    def command_words(self) -> list[str]:
+        """The user's words last: Whisper keeps the end of a long prompt."""
+        return list(dict.fromkeys([*self._by_language(COMMAND_WORDS), *self.assistant_vocabulary, *self.places]))
+
+    @property
+    def voice(self) -> str:
+        """The voice in use, by its name or path."""
+        return self.tts_voice or default_voice(self.user_language)
+
+    @property
+    def voice_language(self) -> str:
+        """What is said aloud is worded in the voice's language."""
+        return self.voice_path.stem.split("_")[0].lower()
+
     @property
     def voice_path(self) -> Path:
-        """The voice's file: ``tts_voice`` is a name in VOICES_DIR or a path."""
-        path = Path(self.tts_voice).expanduser()
+        """The voice's file: ``voice`` is a name in VOICES_DIR or a path."""
+        path = Path(self.voice).expanduser()
         return path if path.is_absolute() else VOICES_DIR / f"{path.name.removesuffix('.onnx')}.onnx"
+
+    def in_effect(self) -> dict:
+        """Every setting as it works now: what was left empty changes with the language."""
+        return {**self.__dict__, **{k: getattr(self, k) for k in (
+            "ui", "spoken", "user_language", "style", "command_style", "command_words", "voice_path")}}
 
     @property
     def models_path(self) -> Path:
@@ -111,6 +177,16 @@ class Config:
         return snaps[-1].parent if snaps else None
 
 
+def default_voice(language: str) -> str:
+    from .fetch import VOICES
+
+    return next((n for n, v in VOICES.items() if v[0] == language), None) or next(n for n, v in VOICES.items() if v[0] == "en")
+
+
+class Unknown(str):
+    """The file was read; only some names in it mean nothing."""
+
+
 def load() -> tuple[Config, str | None]:
     """The settings and an error message if the file could not be read (defaults are used)."""
     if not CONFIG_FILE.exists():
@@ -119,11 +195,13 @@ def load() -> tuple[Config, str | None]:
     try:
         data = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as e:
+        i18n.use("auto")
         return Config(), f"{CONFIG_FILE}: {e}"
     known = {f.name for f in fields(Config)}
     cfg = Config(**{k: v for k, v in data.items() if k in known})
+    i18n.use(cfg.ui_language)
     unknown = sorted(set(data) - known - RETIRED)
-    return cfg, (f"nieznane ustawienia: {', '.join(unknown)}" if unknown else None)
+    return cfg, (Unknown(tr("unknown settings: {names}", names=", ".join(unknown))) if unknown else None)
 
 
 # ---- writing, with the file's comments kept --------------------------------------------------------

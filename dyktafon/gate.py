@@ -18,16 +18,16 @@ from .match import fold
 # How the names of risky controls begin, without diacritics: a whole word, or with * any ending.
 # Polish and English.
 _RISKY = {
-    "wysłanie": "wyslij wysylam wysylaj odpowiedz przeslij zatwierdz* zloz_zamowienie send submit reply reply_all",
-    "publikacja": "opublik* publikuj udostepnij skomentuj dodaj_komentarz dodaj_wpis dodaj_post tweet publish share post "
+    "sending": "wyslij wysylam wysylaj odpowiedz przeslij zatwierdz* zloz_zamowienie send submit reply reply_all",
+    "publishing": "opublik* publikuj udostepnij skomentuj dodaj_komentarz dodaj_wpis dodaj_post tweet publish share post "
                   "comment",
-    "zakup": "kup kupuje kup_teraz zaplac* place_order place_bid place zamawiam zamow finalizuj* subskrybuj wykup "
+    "a purchase": "kup kupuje kup_teraz zaplac* place_order place_bid place zamawiam zamow finalizuj* subskrybuj wykup "
              "przelej wykonaj_przelew licytuj buy pay order order_now purchase checkout check_out subscribe donate transfer",
-    "usunięcie": "usun skasuj kasuj wyczysc oproznij* odinstaluj* sformatuj delete remove erase uninstall format wipe "
+    "deleting": "usun skasuj kasuj wyczysc oproznij* odinstaluj* sformatuj delete remove erase uninstall format wipe "
                  "empty_trash discard* odrzuc_zmiany nie_zapisuj don't_save",
-    "zmiana systemu": "uruchom_ponownie wylacz_komputer zamknij_system zaktualizuj* zainstaluj* restart reboot shut_down "
+    "changing the system": "uruchom_ponownie wylacz_komputer zamknij_system zaktualizuj* zainstaluj* restart reboot shut_down "
                       "power_off update install upgrade merge confirm_merge deploy force_push",
-    "konto": "wyloguj* anuluj_subskrypcje zamknij_konto log_out sign_out revoke* deactivate*",
+    "the account": "wyloguj* anuluj_subskrypcje zamknij_konto log_out sign_out revoke* deactivate*",
 }
 _STARTS = [(kind, re.compile("|".join(
     re.escape(w.rstrip("*").replace("_", " ")) + ("" if w.endswith("*") else r"(?!\w)") for w in names.split())))
@@ -47,8 +47,8 @@ _SHELL = re.compile(
     r"\bgit\s+(push|reset|clean|rebase|checkout\s+--|branch\s+-D|merge)|\bgh\s+\S+\s+(create|merge|close|delete|comment)|"
     r"\b(docker|podman|kubectl|systemctl|virsh)\s+(\S+\s+)*?(rm|rmi|prune|delete|stop|restart|down|kill|apply|disable)|"
     r"\b(curl|wget)\b.*\|\s*(ba)?sh|>\s*/dev/sd|\bfind\b.*-delete", re.I)
-_COMBOS = {"ctrl+enter": "wysłanie", "ctrl+return": "wysłanie", "shift+delete": "usunięcie na stałe",
-           "shift+del": "usunięcie na stałe", "ctrl+shift+delete": "wyczyszczenie danych", "ctrl+alt+delete": "wylogowanie"}
+_COMBOS = {"ctrl+enter": "sending", "ctrl+return": "sending", "shift+delete": "deleting for good",
+           "shift+del": "deleting for good", "ctrl+shift+delete": "clearing data", "ctrl+alt+delete": "logging out"}
 
 
 def risky_name(name: str) -> str | None:
@@ -63,8 +63,8 @@ def risky_name(name: str) -> str | None:
 def named_by_user(said: str, name: str) -> bool:
     """Did the command itself name this very control ("kliknij Kup teraz")? Then the yes is already given."""
     s, n = (" ".join(re.findall(r"\w+", fold(t))) for t in (said, name))
-    m = re.search(rf"\b(?:kliknij|klik|nacisnij|wcisnij|click|press)(?: \w+){{0,3}}? {re.escape(n)}\b", s) if n else None
-    return bool(m and not re.search(r"\b(nie|zanim|gdy|jak|jesli|don t|not|before|if)\b", s))
+    m = re.search(rf"\b(?:kliknij|klik|nacisnij|wcisnij|click|press|tap|hit)(?: \w+){{0,3}}? {re.escape(n)}\b", s) if n else None
+    return bool(m and not re.search(r"\b(nie|zanim|gdy|jak|jesli|don t|dont|not|before|if|unless|until|when|after|once)\b", s))
 
 
 def risky_shell(command: str) -> bool:

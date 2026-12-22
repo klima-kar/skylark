@@ -2,6 +2,10 @@
 # `dyktafon settings` changes all this in a window and `dyktafon set KEY VALUE` one line at once; after an
 # edit by hand: `dyktafon reload`.
 
+# The language of the program itself: "auto" (the system's, if there is a translation in dyktafon/locale;
+# else English), "en" or "pl"
+ui_language = "auto"
+
 # Global shortcuts, held while you speak: dictation, a command that starts a new assistant thread, a
 # command that continues the last one. "" = none (a mouse button through Solaar works without them:
 # held with Ctrl or Shift it does the other two).
@@ -11,19 +15,23 @@ shortcut_continue = "Meta+Alt+M"
 # false = press to start, press again to stop
 shortcut_hold = true
 
-# Whisper's language: "pl", "en", ... or "auto"
-language = "pl"
+# The language you speak: "pl", "en", "de", ... "" = the program's language; "auto" = Whisper guesses it
+# each time (it can guess wrong in short sentences)
+language = ""
+
+# The microphone: "" = the system's default, else a PipeWire source's name (the settings window lists them)
+microphone = ""
 
 # Where Whisper runs: "auto" (GPU when free, else CPU), "gpu" or "cpu"
 mode = "auto"
 
-# Models: "large-v3" (best for Polish, ~1 s, ~5.4 GB VRAM), "large-v3-turbo" (fast, ~2.8 GB VRAM).
+# Models: "large-v3" (the most accurate, ~1 s, ~5.4 GB VRAM), "large-v3-turbo" (fast, ~2.8 GB VRAM).
 # The GPU takes gpu_model when it fits in free VRAM, else gpu_fallback_model, else the CPU runs cpu_model.
 gpu_model = "large-v3"
 gpu_fallback_model = "large-v3-turbo"
 cpu_model = "large-v3-turbo"
 
-# Unload the model after this many minutes without dictation (frees VRAM / RAM)
+# Unload the model after this many minutes without dictation (frees VRAM / RAM); 0 = never
 idle_unload_minutes = 30
 
 # Free VRAM left over after loading, in GB: below it the GPU is skipped (a game needs it)
@@ -38,14 +46,15 @@ image = "localhost/dyktafon-whisper"
 # A lock file other GPU jobs hold (flock) while they run: dictation then leaves the GPU. "" = none
 gpu_lock = ""
 
-# A hint for style and spelling
-prompt = "Dyktowany tekst z poprawną interpunkcją i polskimi znakami."
+# A hint for style and spelling, in the language you speak. "" = ours for that language
+prompt = ""
 # Names and terms Whisper should spell your way (added to the prompt)
 vocabulary = ["Claude Code", "GitHub", "T3 Code"]
 # The same two for commands to the assistant (Ctrl / Shift + button): short, without context, so words
-# Whisper keeps mishearing help the most here. The names in [places] are added by themselves.
-assistant_prompt = "Polecenie dla asystenta głosowego."
-assistant_vocabulary = ["otwórz", "przescrolluj", "przenieś okno", "kliknij", "zrzut ekranu", "Firefox", "Chrome", "Steam", "Home Assistant", "YouTube", "KDE", "Wayland", "CLI", "tak", "nie"]
+# Whisper keeps mishearing help the most here. Ours for the language ("open", "scroll down", ...) and the names in [places] are
+# added by themselves.
+assistant_prompt = ""
+assistant_vocabulary = []
 # faster-whisper hotwords (in our tests they helped less than vocabulary)
 hotwords = []
 
@@ -82,7 +91,8 @@ assistant_continue_key = "shift"
 screen_share = true
 desk_screens = []
 
-# Simple commands ("przewiń w dół", "zamknij okno", "kliknij Zapisz") are done at once, without a model
+# Simple commands ("scroll down", "close the window", "click Save"; in English and Polish) are done at once,
+# without a model
 quick_commands = true
 # The pill at the top of the screen: what the assistant heard and what it is doing
 hud = true
@@ -99,8 +109,9 @@ browser_history = true
 
 # The assistant may speak (Piper, local CPU); it decides when it is worth it. Speed 1 = normal, 2 = twice as fast.
 tts_enabled = true
-# The voice: a name from `dyktafon fetch voice` or the path of a Piper .onnx file
-tts_voice = "pl_PL-justyna_wg_glos-medium"
+# The voice: a name from `dyktafon fetch voice` or the path of a Piper .onnx file. "" = the voice of the
+# language you speak
+tts_voice = ""
 tts_speed = 2.0
 # Loudness of spoken replies, 0.1–1 (a perceptual scale; 0.6 is moderate)
 tts_volume = 0.6

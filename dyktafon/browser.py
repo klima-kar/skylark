@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import STATE_DIR
+from .i18n import tr
 from .match import Text, fold, score, words
 
 log = logging.getLogger("dyktafon.browser")
@@ -103,9 +104,9 @@ def pick(name: str) -> Browser | None:
     if name and name != "auto":
         b = by_name(name)
         if b is None:
-            raise ValueError(f"nieznana przeglądarka {name!r}: znam {', '.join(NAMES)}")
+            raise ValueError(tr("unknown browser {name}: known are {names}", name=name, names=', '.join(NAMES)))
         if b.command is None:
-            raise ValueError(f"{b.label} nie jest zainstalowany")
+            raise ValueError(tr("{name} is not installed", name=b.label))
         return b
     b = default_browser()
     return b if b and b.command else None
@@ -114,7 +115,7 @@ def pick(name: str) -> Browser | None:
 def open_url(url: str, browser: Browser | None) -> str:
     """Open ``url`` in a new tab; returns the browser's label."""
     if browser is None:
-        cmd, label = ["xdg-open", url], "domyślna przeglądarka"
+        cmd, label = ["xdg-open", url], "default browser"
     else:
         cmd = [browser.command, *(["--new-tab"] if browser.kind == "firefox" else []), url]
         label = browser.label
@@ -306,7 +307,7 @@ class Pages:
         for name, url in places.items():
             s = score(query, name)
             if s >= 0.6:
-                found.append((s + 1.0, {"url": url, "title": name, "source": "własne adresy"}))
+                found.append((s + 1.0, {"url": url, "title": name, "source": "own addresses"}))
         now = time.time()
         for s, p in self._matching(query) if history else []:
             if SECRET.search(p.url) and p.bookmark is None:
@@ -315,7 +316,7 @@ class Pages:
             s += 0.15 if p.bookmark is not None else 0
             s += 0.1 if p.root else 0
             s += 0.1 * math.exp(-max(0.0, now - p.last) / (30 * 86400))
-            source = (f"zakładka „{p.bookmark}”" if p.bookmark is not None else "historia") + f", {p.browser}"
+            source = (f"bookmark “{p.bookmark}”" if p.bookmark is not None else "history") + f", {p.browser}"
             found.append((s, {"url": p.url, "title": p.title or p.bookmark or p.host, "source": source,
                               "visits": p.visits}))
         found.sort(key=lambda f: -f[0])

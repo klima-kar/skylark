@@ -71,10 +71,14 @@ class Controls:
                 line = self._lines.get(timeout=timeout)
             except (OSError, queue.Empty) as ex:
                 self.close()
-                raise ControlsError("aplikacja nie odpowiada na pytanie o przyciski") from ex
+                from .i18n import tr  # WHY here: this file is a program of its own too, outside the package
+
+                raise ControlsError(tr("the application does not answer when asked for its buttons")) from ex
             if line is None:
                 self._proc = None
-                raise ControlsError("czytanie przycisków nie działa (brak python3-gobject albo at-spi2-core?)")
+                from .i18n import tr
+
+                raise ControlsError(tr("reading buttons does not work (is python3-gobject or at-spi2-core missing?)"))
         reply = json.loads(line)
         if not reply.get("ok"):
             raise ControlsError(reply.get("error", "?"))
@@ -160,8 +164,8 @@ def _worker() -> None:
                 continue
         return best[1] if best else None
 
-    silent = {"ok": False, "error": "to okno nie opisuje swoich przycisków (przeglądarkę trzeba raz uruchomić ponownie po "
-                                    "włączeniu dostępności; gry i część aplikacji nie robią tego wcale): użyj zrzutu i współrzędnych"}
+    silent = {"ok": False, "error": "this window does not describe its buttons (a browser needs one restart after "
+                                    "accessibility is switched on; games and some applications never do): use a screenshot and coordinates"}
 
     def listing(pid: int, title: str, limit: float) -> dict:
         if pid not in asked:
@@ -215,10 +219,10 @@ def _worker() -> None:
     def press(cid: int) -> dict:
         node = found.get(cid)
         if node is None:
-            return {"ok": False, "error": "nieaktualna lista przycisków"}
+            return {"ok": False, "error": "outdated list of buttons"}
         n = node.get_n_actions()
         if n < 1 or not node.do_action(0):
-            return {"ok": False, "error": "ten element nie da się nacisnąć"}
+            return {"ok": False, "error": "this element cannot be pressed"}
         return {"ok": True}
 
     for line in sys.stdin:

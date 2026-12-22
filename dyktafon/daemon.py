@@ -29,6 +29,7 @@ from .brand import ICON, NAME
 from .desk import Desk, DeskError
 from .hands import Hands, Refused
 from .hud import Hud
+from .i18n import current, into, tr, tr_in
 from .kwin import KWinError
 from .later import Later, Routines
 from .local import Local
@@ -198,7 +199,7 @@ class Daemon:
         self._apply_shortcuts()
         self._serve()
         if cfg_err:
-            self.show_message(f"{NAME}: ustawienia", cfg_err)
+            self.show_message(f"{NAME}: {tr('settings')}", cfg_err)
         log.info("dyktafon ready (socket %s)", config.SOCKET)
 
     # ---- control socket ------------------------------------------------------------------
@@ -258,10 +259,10 @@ class Daemon:
             return {"ok": False, "error": refused}
         try:
             if cmd in ("screen", "cursor") and not self.cfg.screen_share:
-                return {"ok": False, "error": "użytkownik wyłączył podgląd ekranu (tray: „Asystent widzi ekran”)"}
+                return {"ok": False, "error": "the user has switched the screen view off (settings, Screen and privacy)"}
             # WHY: on the lock screen keys land in the password field, and screenshots are black.
             if cmd in LOCKED_OUT and self.desk.locked():
-                return {"ok": False, "error": "ekran jest zablokowany: najpierw użytkownik musi go odblokować"}
+                return {"ok": False, "error": "the screen is locked: the user has to unlock it first"}
             if cmd == "screen":
                 return self.desk.screenshot(str(msg.get("monitor") or "cursor"))
             if cmd == "cursor":
@@ -274,7 +275,7 @@ class Daemon:
             if cmd == "speak":
                 text = str(msg.get("text") or "").strip()
                 if not text:
-                    return {"ok": False, "error": "pusty tekst"}
+                    return {"ok": False, "error": "empty text"}
                 self._show_reply(text)
                 if turn := self.turns.running():
                     turn.spoke = self.hud.shown
@@ -308,7 +309,7 @@ class Daemon:
             if cmd in ("remember", "routine", "remind", "notify_when_done"):
                 return getattr(self, f"_cmd_{cmd}")(msg)
             if cmd == "confirm":
-                res = self.desk.confirm(str(msg.get("text") or "Czy mogę?"), float(msg.get("timeout") or 30))
+                res = self.desk.confirm(str(msg.get("text") or tr("May I?")), float(msg.get("timeout") or 30))
                 if res["answer"] == "yes":
                     self.hands.grant()
                 return res
@@ -317,7 +318,7 @@ class Daemon:
         except Exception as ex:  # noqa: BLE001
             log.exception("desk %s", cmd)
             return {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
-        return {"ok": False, "error": f"nieznane polecenie {cmd}"}
+        return {"ok": False, "error": f"unknown command {cmd}"}
 
     def _maybe_look_after(self, res: dict, msg: dict) -> dict:
         look = msg.get("look_after")
@@ -332,9 +333,9 @@ class Daemon:
     def _hands_off(self) -> str | None:
         """Why the assistant may not touch the mouse and keyboard now."""
         if self.recorder:
-            return "użytkownik właśnie mówi: przerwano, spróbuj za chwilę"
+            return "the user is speaking right now: interrupted, try again in a moment"
         if self.desk.confirm_pending:
-            return "czekam na odpowiedź użytkownika na pytanie: do tego czasu nie wolno klikać ani pisać"
+            return "waiting for the user's answer to a question: no clicking or typing until then"
         return None
 
     def _ask_user(self, question: str, detail: str = "") -> dict:
@@ -355,7 +356,7 @@ class Daemon:
         """One fact a line in the assistant's memory, which every new thread reads."""
         text = " ".join(str(msg.get("text") or "").split())
         if not text:
-            return {"ok": False, "error": "pusty tekst"}
+            return {"ok": False, "error": "empty text"}
         try:
             lines = self.memory_file.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -363,7 +364,7 @@ class Daemon:
         if msg.get("forget"):
             kept = [ln for ln in lines if not (ln.startswith("- ") and text.lower() in ln.lower())]
             if len(kept) == len(lines):
-                return {"ok": False, "error": "nie ma tego w pamięci. Jest: " + "; ".join(ln[2:] for ln in lines if ln.startswith("- "))}
+                return {"ok": False, "error": "that is not in the memory. There is: " + "; ".join(ln[2:] for ln in lines if ln.startswith("- "))}
             removed, lines = [ln[2:] for ln in lines if ln not in kept], kept
         else:
             removed = []
@@ -377,23 +378,23 @@ class Daemon:
         if op == "list":
             return {"ok": True, "routines": self.routines.all()}
         if not name:
-            return {"ok": False, "error": "podaj nazwę zestawu"}
+            return {"ok": False, "error": "give the routine's name"}
         if op == "run":
             known = next((k for k in self.routines.all() if k.lower() == name.lower()), None)
             if known is None:
-                return {"ok": False, "error": f"nie ma zestawu „{name}”. Są: {', '.join(self.routines.all()) or 'żadne'}"}
+                return {"ok": False, "error": tr("there is no routine “{name}”. There are: {names}", name=name, names=", ".join(self.routines.all()) or "–")}
             failed = self.run_routine(known)
-            return {"ok": not failed, "error": "nie udało się: " + "; ".join(failed)}
+            return {"ok": not failed, "error": tr("this failed: {what}", what="; ".join(failed))}
         if op == "delete":
-            return {"ok": self.routines.delete(name), "error": f"nie ma zestawu „{name}”"}
+            return {"ok": self.routines.delete(name), "error": tr("there is no routine “{name}”", name=name)}
         if op != "save":
-            return {"ok": False, "error": f"nieznana operacja: {op}"}
+            return {"ok": False, "error": f"unknown operation: {op}"}
         steps = list(msg.get("steps") or [])
         if msg.get("from_windows"):
             steps = [*self._windows_as_steps(), *steps]
         bad = [st.get("action") for st in steps if st.get("action") not in ROUTINE_ACTIONS]
         if bad or not steps:
-            return {"ok": False, "error": f"nieznane kroki: {bad}; możliwe: {', '.join(ROUTINE_ACTIONS)}" if bad else "zestaw bez kroków"}
+            return {"ok": False, "error": f"unknown steps: {bad}; possible: {', '.join(ROUTINE_ACTIONS)}" if bad else "a routine without steps"}
         return {"ok": True, "replaced": self.routines.save(name, steps), "steps": steps}
 
     def _windows_as_steps(self) -> list[dict]:
@@ -414,7 +415,7 @@ class Daemon:
         stops = self._stops
         for st in steps:
             if self._stops != stops:
-                return [*failed, "przerwane"]
+                return [*failed, tr("interrupted")]
             act = str(st.get("action"))
             self.hud.show(name, " ".join(str(st[k]) for k in ("app", "window", "query", "url", "name", "text", "combo") if st.get(k))[:80])
             try:
@@ -423,12 +424,12 @@ class Daemon:
                     if st.get("then") and r.get("window"):
                         self.desk.window(r["window"]["id"], str(st["then"]))
                     if not r.get("window"):
-                        failed.append(f"{r['app']} jeszcze się nie pokazał")
+                        failed.append(tr("{name} has not shown up yet", name=r['app']))
                 elif act == "window":
                     self.desk.window(str(st.get("window") or "active"), str(st.get("do") or "focus"), st.get("monitor"))
                 elif act == "find_page":
                     if not self.desk.find_page(str(st.get("query") or ""), open_best=True).get("opened"):
-                        failed.append(f"nie znalazłem strony {st.get('query')}")
+                        failed.append(tr("the page {name} was not found", name=st.get('query')))
                 elif act == "volume":
                     self.local.run({"do": "volume", "level": int(st.get("level") or 40)})
                 elif act == "say":
@@ -448,11 +449,11 @@ class Daemon:
             try:
                 at = datetime.fromisoformat(str(msg["at"])).timestamp()
             except ValueError:
-                return {"ok": False, "error": "at: podaj datę i godzinę jak 2026-01-31T18:30"}
+                return {"ok": False, "error": "at: give the date and time like 2026-01-31T18:30"}
         else:
             at = time.time() + float(msg.get("seconds") or 0)
         if at <= time.time():
-            return {"ok": False, "error": f"ten czas już minął (teraz jest {datetime.now():%Y-%m-%d %H:%M})"}
+            return {"ok": False, "error": f"that time has passed (it is {datetime.now():%Y-%m-%d %H:%M} now)"}
         self.later.remind(at, str(msg.get("text") or ""))
         return {"ok": True, "at": f"{datetime.fromtimestamp(at):%Y-%m-%d %H:%M}"}
 
@@ -460,7 +461,7 @@ class Daemon:
         try:
             item = self.later.watch(str(msg.get("thread") or ""), str(msg.get("title") or ""))
         except Exception as ex:  # noqa: BLE001
-            return {"ok": False, "error": f"T3 nie zna tu tego wątku (tylko wątki na tym komputerze): {ex}"}
+            return {"ok": False, "error": f"T3 does not know this thread here (only threads on this computer): {ex}"}
         return {"ok": True, "title": item["title"]}
 
     def _show_thread(self, thread_id: str) -> dict:
@@ -472,32 +473,36 @@ class Daemon:
         return json.loads(r.stdout)
 
     def _reminder(self, item: dict) -> None:
-        text = item["text"] or "Minął ustawiony czas."
+        text = item["text"] or tr("The time is up.")
         log.info("reminder: %s", text)
         while self.recorder:
             time.sleep(0.3)
         if self.cfg.sounds:
             self.sounds.play("sent")
-        subprocess.Popen(["notify-send", "-a", NAME, "-u", "critical", "-i", "alarm-symbolic", "Przypomnienie", text],
+        subprocess.Popen(["notify-send", "-a", NAME, "-u", "critical", "-i", "alarm-symbolic", tr("Reminder"), text],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.hud.show(text, "Przypomnienie", kind="stop", seconds=20, here=True)
-        self._say_now(f"Przypominam: {text}" if item["text"] else text)
+        self.hud.show(text, tr("Reminder"), kind="stop", seconds=20, here=True)
+        self._say_now(tr("A reminder: {text}", text=text) if item["text"] else text)
 
     def _thread_done(self, item: dict, data: dict) -> None:
         t = data["thread"]
         last = next((m["text"] for m in reversed(data.get("messages") or []) if m.get("role") == "assistant"), "")
-        head = {"failed": "zakończył się błędem", "interrupted": "został przerwany", "cancelled": "został przerwany"}.get(
-            t.get("status"), "skończył")
         if t.get("pendingRequestCount"):
-            head, last = "czeka na twoją odpowiedź", ""
-        said = first_paragraph(last)
-        log.info("thread %s: %s", item["id"], head)
-        self.hud.show(f"{item['title']}: {head}", said, kind="ok", busy=False, seconds=12, here=True)
-        threading.Thread(target=self._thread_note, args=(item, t, f"{item['title']} {head}", said), daemon=True).start()
-        self._say_now(f"Wątek {item['title']} {head}. {said}")
+            head, aloud, last = tr("waits for your answer"), "The thread {title} is waiting for your answer.", ""
+        elif t.get("status") == "failed":
+            head, aloud = tr("ended with an error"), "The thread {title} ended with an error. {said}"
+        elif t.get("status") in ("interrupted", "cancelled"):
+            head, aloud = tr("was stopped"), "The thread {title} was stopped. {said}"
+        else:
+            head, aloud = tr("done"), "The thread {title} is done. {said}"
+        title, said = item["title"], first_paragraph(last)
+        log.info("thread %s: %s", item["id"], t.get("status"))
+        self.hud.show(f"{title}: {head}", said, kind="ok", busy=False, seconds=12, here=True)
+        threading.Thread(target=self._thread_note, args=(item, t, f"{title}: {head}", said), daemon=True).start()
+        self._say_now(tr(aloud, title=title, said=said))
 
     def _thread_note(self, item: dict, thread: dict, title: str, text: str) -> None:
-        if self._notify(title, text, {"open": "Otwórz wątek"}, 30) == "open" and thread.get("link"):
+        if self._notify(title, text, {"open": tr("Open the thread")}, 30) == "open" and thread.get("link"):
             self.open_path(thread["link"])
 
     # ---- stopping --------------------------------------------------------------------------------
@@ -512,7 +517,7 @@ class Daemon:
         self.desk.refuse()
         halted = self.turns.halt()
         log.info("stop: %d turn(s) halted", halted)
-        self.hud.show("Przerwane" if busy else "Nic teraz nie robię", kind="stop", busy=False, seconds=2)
+        self.hud.show(tr("Stopped") if busy else tr("I am not doing anything now"), kind="stop", busy=False, seconds=2)
         if busy and self.cfg.sounds:
             self.sounds.play("cancel")
         self.bridge.changed.emit()
@@ -527,13 +532,14 @@ class Daemon:
         if self.cfg.hud:
             self.hud.show(text, said, kind="ok", busy=False, seconds=seconds, here=True)
         else:
-            self.bridge.notify.emit("Asystent", text)
+            self.bridge.notify.emit(tr("Assistant"), text)
         return True
 
     def _say_now(self, text: str, wait: bool = False, after: bool = False) -> None:
         """``after``: finish what is being said now first."""
         if not self.cfg.tts_enabled:
             return
+        text = into(text, self.cfg.voice_language)
 
         def run() -> None:
             self.speaker.say(text, self.cfg.tts_speed, self.bridge.changed.emit, self.cfg.tts_volume, after)
@@ -553,7 +559,7 @@ class Daemon:
         """The screen as the user saw it when they started speaking to the assistant (background)."""
         def listening() -> None:
             if self.recorder and self.recorder.session is session and not session.texts:  # type: ignore[attr-defined]
-                self.hud.show("Słucham…", kind=f"listen_{session.assistant}", here=True)
+                self.hud.show(tr("Listening…"), kind=f"listen_{session.assistant}", here=True)
 
         if getattr(session, "screen_thread", None):
             return
@@ -613,13 +619,15 @@ class Daemon:
         elif cmd == "load":
             threading.Thread(target=self.backend.load_now, args=(msg.get("where", "gpu"),), daemon=True).start()
         elif cmd == "unload":
-            self.backend.unload_all("zwolniony ręcznie")
+            self.backend.unload_all(tr("unloaded by hand"))
         elif cmd == "pause":
             self.set_paused(not self.paused)
         elif cmd == "reload":
             self.reload_config()
         elif cmd == "voice_sample":
             self.voice_sample()
+        elif cmd == "sound_sample":
+            self.sounds.play("start")
         elif cmd == "record_keys":
             self.shortcuts.block(bool(msg.get("on")))
         elif cmd == "retype":
@@ -658,14 +666,14 @@ class Daemon:
         self.recorder = Recorder(
             self.cfg.max_record_seconds, self.bridge.level.emit, self.bridge.limit.emit,
             on_phrase=lambda audio: self._phrase(session, audio),
-            pause_s=self.cfg.phrase_pause_ms / 1000,
+            pause_s=self.cfg.phrase_pause_ms / 1000, source=self.cfg.microphone,
         )
         self.recorder.session = session  # type: ignore[attr-defined]
         try:
             self.recorder.start()
         except OSError as ex:
             self.recorder = None
-            self.fail(f"Nie mogę nagrywać: {ex}")
+            self.fail(tr("Cannot record: {error}", error=ex))
             return
         session.assistant = (assistant if self.cfg.assistant_enabled else None) if shortcut else self._assistant_mode()
         if session.assistant:
@@ -694,7 +702,7 @@ class Daemon:
             audio = rec.stop()
             full = rec.all_audio()
             if rec.error and full.size == 0:
-                self.bridge.notify.emit(f"{NAME}: mikrofon", rec.error)
+                self.bridge.notify.emit(f"{NAME}: {tr('microphone')}", rec.error)
                 return
             if (too_short or full.size < RATE * 0.2) and rec.phrases == 0:
                 if session.assistant:
@@ -714,7 +722,7 @@ class Daemon:
 
         threading.Thread(target=finish, daemon=True, name="finish").start()
         if reason == "limit":
-            self.show_message(NAME, f"Nagranie przerwane po {self.cfg.max_record_seconds:g} s")
+            self.show_message(NAME, tr("The recording was stopped after {seconds:g} s", seconds=self.cfg.max_record_seconds))
         self.refresh()
 
     def _phrase(self, session: Session, audio: np.ndarray) -> bool:
@@ -829,7 +837,7 @@ class Daemon:
             return
         if ses.assistant == "continue" and running and self.turns.correct(text):
             log.info("correction for the running turn: %s", text)
-            self.hud.show("Przekazuję poprawkę", text, seconds=0)
+            self.hud.show(tr("Passing your correction on"), text, seconds=0)
             return
         if intent:
             t0 = time.monotonic()
@@ -849,14 +857,14 @@ class Daemon:
     def _meanwhile_note(self) -> str:
         """What local commands did since the last message: "teraz go zamknij" must make sense."""
         done, self._meanwhile = [n for t, n in self._meanwhile if time.monotonic() - t < 600], []
-        return f"\n\n[dyktafon: przed chwilą na głosowe polecenie zrobiono już bez ciebie: {'; '.join(done)}]" if done else ""
+        return f"\n\n[dyktafon: a moment ago, on spoken commands, this was already done without you: {'; '.join(done)}]" if done else ""
 
     def _to_assistant(self, ses: Session) -> None:
         """Ctrl/Shift + dictation: start a thread in the assistant project or send to the last one, and
         wait for the end of the turn. The assistant speaks for itself (its ``speak`` tool); what it
         only wrote is shown on the pill."""
-        self.hud.show("Myślę…", ses.text)
-        text = ses.text + self._meanwhile_note() + self._screen_note(ses)
+        self.hud.show(tr("Thinking…"), ses.text)
+        text = ses.text + self._meanwhile_note() + self._screen_note(ses) + self._voice_note()
         turn = self.turns.start(ses.text, text)
         shown = False
         try:
@@ -875,18 +883,18 @@ class Daemon:
         try:
             t3_cmd, t3_env = t3.command(self.cfg)
         except OSError as ex:
-            self.hud.show("Nie udało się", str(ex), kind="stop", busy=False, seconds=6)
-            self.bridge.notify.emit(f"{NAME}: asystent", f"{ex}. Asystent wymaga T3 Code.")
+            self.hud.show(tr("It did not work"), str(ex), kind="stop", busy=False, seconds=6)
+            self.bridge.notify.emit(f"{NAME}: {tr('assistant')}", tr("{error}. The assistant needs T3 Code.", error=ex))
             return True
         project = str(Path(self.cfg.assistant_project).expanduser())
         thread = self._last_thread(t3_cmd, t3_env, project) if ses.assistant == "continue" else None
         if ses.assistant == "continue" and not thread:
-            self.bridge.notify.emit(f"{NAME}: asystent", "Nie ma jeszcze wątku asystenta: zaczynam nowy")
-        where = "do tego samego wątku" if thread else "nowy wątek"
+            self.bridge.notify.emit(f"{NAME}: {tr('assistant')}", tr("There is no conversation yet: starting a new one"))
+        where = tr("same conversation") if thread else tr("new conversation")
         secs = self.cfg.assistant_confirm_seconds
         if secs > 0:
-            choice = self._notify(f"Asystent, {where}: za {secs:g} s", text,
-                                  {"send": "Wyślij teraz", "cancel": "Anuluj"}, secs)
+            choice = self._notify(tr("Assistant, {where}: in {seconds:g} s", where=where, seconds=secs), text,
+                                  {"send": tr("Send now"), "cancel": tr("Cancel")}, secs)
             if choice == "cancel":
                 log.info("assistant: cancelled")
                 if self.cfg.sounds:
@@ -911,8 +919,8 @@ class Daemon:
             r = subprocess.run(cmd, input=text, capture_output=True, text=True, env=t3_env,
                                timeout=self.cfg.tts_max_wait_minutes * 60)
         except (OSError, subprocess.TimeoutExpired) as ex:
-            self.bridge.notify.emit(f"{NAME}: asystent", f"Nie udało się wysłać: {ex}")
-            self.hud.show("Nie udało się", str(ex)[:120], kind="stop", busy=False, seconds=6)
+            self.bridge.notify.emit(f"{NAME}: {tr('assistant')}", tr("Could not send: {error}", error=ex))
+            self.hud.show(tr("It did not work"), str(ex)[:120], kind="stop", busy=False, seconds=6)
             return True
         finally:
             if not thread:
@@ -928,8 +936,8 @@ class Daemon:
         if r.returncode not in (0, 2):
             err = (r.stderr or r.stdout).strip().splitlines()
             log.error("assistant: t3 failed: %s", r.stderr or r.stdout)
-            self.bridge.notify.emit(f"{NAME}: asystent", "Nie udało się wysłać: " + (err[-1] if err else f"kod {r.returncode}"))
-            self.hud.show("Nie udało się", err[-1] if err else "", kind="stop", busy=False, seconds=6)
+            self.bridge.notify.emit(f"{NAME}: {tr('assistant')}", tr("Could not send: {error}", error=err[-1] if err else r.returncode))
+            self.hud.show(tr("It did not work"), err[-1] if err else "", kind="stop", busy=False, seconds=6)
             if self.cfg.sounds:
                 self.sounds.play("error")
             return True
@@ -953,12 +961,17 @@ class Daemon:
             return ""
         s = shot["shots"][0]
         cur = shot.get("cursor")
-        where = f"; kursor: x={cur['x']}, y={cur['y']}" if cur and cur.get("monitor") == s["monitor"] else ""
-        side = {"left": "lewy", "right": "prawy", "middle": "środkowy", "top": "górny", "bottom": "dolny",
-                "main": "jedyny"}.get(s["monitor"], s["monitor"])
-        return (f"\n\n[dyktafon: ekran użytkownika w chwili polecenia, monitor {s['monitor']} ({side}): "
-                f"{s['path']} ({s['width']}x{s['height']}{where}). Obejrzyj go (Read) tylko jeśli "
-                f"polecenie dotyczy tego, co widać.]")
+        where = f"; pointer: x={cur['x']}, y={cur['y']}" if cur and cur.get("monitor") == s["monitor"] else ""
+        return (f"\n\n[dyktafon: the user's screen at the moment of the command, monitor {s['monitor']}: "
+                f"{s['path']} ({s['width']}x{s['height']}{where}). Look at it (Read) only if the command is about "
+                "what is on it.]")
+
+    def _voice_note(self) -> str:
+        """The assistant answers in the user's language; the voice may have been set to another one."""
+        voice = self.cfg.voice_language
+        if not self.cfg.tts_enabled or voice == self.cfg.user_language:
+            return ""
+        return f"\n\n[dyktafon: the voice reads only this language: {voice}. Word what you pass to `speak` in it.]"
 
     # Called from the assistant's threads: nothing here may touch Qt.
     def set_tts_speed(self, speed: float) -> None:
@@ -973,7 +986,7 @@ class Daemon:
     def voice_sample(self) -> None:
         if not self.speaker.speaking:
             threading.Thread(target=self.speaker.say, daemon=True, name="sample", args=(
-                "Tak będę teraz mówić.", self.cfg.tts_speed, self.bridge.changed.emit, self.cfg.tts_volume)).start()
+                tr_in(self.cfg.voice_language, "This is how I will speak now."), self.cfg.tts_speed, self.bridge.changed.emit, self.cfg.tts_volume)).start()
 
     def toggle(self) -> None:
         if self.recorder:
@@ -1044,7 +1057,7 @@ class Daemon:
                     log.info("assistant command answered a confirmation: %s", ses.text)
                     self.hud.show(ses.text, kind="ok", busy=False, seconds=2)
                 elif ses.assistant and not ses.text:
-                    self.hud.show("Nic nie usłyszałem", kind="stop", busy=False, seconds=2)
+                    self.hud.show(tr("I did not hear anything"), kind="stop", busy=False, seconds=2)
                 elif ses.assistant and ses.text and not ses.errors:
                     log.info("assistant: text ready %.2f s after release", ses.first_text_after or 0)
                     threading.Thread(target=self._command, args=(ses,), daemon=True, name="assistant").start()
@@ -1090,7 +1103,7 @@ class Daemon:
         self.error_until = time.monotonic() + 6
         if self.cfg.sounds:
             self.sounds.play("error")
-        self.show_message(f"{NAME}: błąd", message)
+        self.show_message(f"{NAME}: {tr('error')}", message)
         self.anim.start()
         self.refresh()
 
@@ -1142,40 +1155,40 @@ class Daemon:
         if self.recorder:
             ses = getattr(self.recorder, "session", None)
             if ses and ses.assistant == "new":
-                return f"🟢 Polecenie dla asystenta (nowy wątek)… {self.recorder.duration:.0f} s"
+                return tr("🟢 Command for the assistant (new conversation)… {seconds:.0f} s", seconds=self.recorder.duration)
             if ses and ses.assistant == "continue":
-                return f"🔵 Ciąg dalszy dla asystenta… {self.recorder.duration:.0f} s"
-            return f"🔴 Nagrywam… {self.recorder.duration:.0f} s"
+                return tr("🔵 Continuing with the assistant… {seconds:.0f} s", seconds=self.recorder.duration)
+            return tr("🔴 Recording… {seconds:.0f} s", seconds=self.recorder.duration)
         if self.stage == "transcribing":
-            return "⏳ Rozpoznaję mowę…"
+            return tr("⏳ Recognizing speech…")
         if self.stage == "typing":
-            return "⌨️ Wpisuję…"
+            return tr("⌨️ Typing…")
         if self.speaker.speaking:
-            return "🔊 Czytam odpowiedź asystenta… (przycisk przerywa)"
+            return tr("🔊 The assistant is speaking… (the button stops it)")
         if self.paused:
-            return "⏸ Wstrzymany"
+            return tr("⏸ Paused")
         if st.active:
-            mins = f", zwolnię za {st.unload_in / 60:.0f} min" if st.unload_in is not None else ""
-            return f"{'🟢' if st.active == 'gpu' else '🔵'} Gotowy · {st.active.upper()} ({st.model}){mins}"
+            mins = tr(", unloads in {minutes:.0f} min", minutes=st.unload_in / 60) if st.unload_in is not None else ""
+            return f"{'🟢' if st.active == 'gpu' else '🔵'} {tr('Ready')} · {st.active.upper()} ({st.model}){mins}"
         if "loading" in (st.gpu, st.cpu):
             where = "GPU" if st.gpu == "loading" else "CPU"
-            return f"🟡 Ładuję model na {where}…"
-        return "⚪ Uśpiony · model załaduje się przy pierwszym dyktowaniu"
+            return tr("🟡 Loading the model on the {where}…", where=where)
+        return tr("⚪ Asleep · the model loads with the first dictation")
 
     def tooltip(self) -> str:
         st = self.backend.status()
         lines = [NAME, self.headline()]
         if st.note and not self.recorder:
-            lines.append(st.note)
+            lines.append(into(st.note, current()))
         if self.last:
             if self.last.get("text"):
                 text = self.last["text"]
-                lines.append(f"Ostatnio ({(self.last.get('backend') or '?').upper()} {self.last.get('model') or ''}, "
-                             f"{self.last.get('wait_ms', 0) / 1000:.1f} s po puszczeniu): "
-                             f"{text[:80]}{'…' if len(text) > 80 else ''}")
+                lines.append(tr("Last ({where} {model}, {seconds:.1f} s after you let go): {text}",
+                                where=(self.last.get("backend") or "?").upper(), model=self.last.get("model") or "",
+                                seconds=self.last.get("wait_ms", 0) / 1000, text=text[:80] + ("…" if len(text) > 80 else "")))
             elif not self.last.get("error"):
-                lines.append("Ostatnio: nic nie usłyszałem")
-        lines.append("Klik: start / stop · środkowy przycisk: wstrzymaj")
+                lines.append(tr("Last: I did not hear anything"))
+        lines.append(tr("Click: start / stop · middle button: pause"))
         return "\n".join(lines)
 
     def status_dict(self) -> dict:
@@ -1191,7 +1204,7 @@ class Daemon:
             "active": st.active,
             "model": st.model,
             "unload_in_s": None if st.unload_in is None else round(st.unload_in),
-            "note": st.note,
+            "note": into(st.note, current()),
             "last": self.last,
             "level": round(self.level, 3) if self.recorder else 0,
             "kind": (self.recorder.session.assistant or "dictate") if self.recorder else "",  # type: ignore[attr-defined]
@@ -1213,24 +1226,24 @@ class Daemon:
         head.setEnabled(False)
         st = self.backend.status()
         if st.note:
-            note = m.addAction(st.note)
+            note = m.addAction(into(st.note, current()))
             note.setEnabled(False)
         m.addSeparator()
 
         if self.recorder:
-            m.addAction("Zakończ nagrywanie", self.toggle)
-            m.addAction("Anuluj nagrywanie", self.cancel)
+            m.addAction(tr("Finish recording"), self.toggle)
+            m.addAction(tr("Cancel recording"), self.cancel)
         else:
-            m.addAction("Zacznij dyktować", self.toggle)
+            m.addAction(tr("Start dictating"), self.toggle)
         if self.stage == "typing":
-            m.addAction("Przerwij wpisywanie", self.typer.cancel)
+            m.addAction(tr("Stop typing"), self.typer.cancel)
         turn = self.turns.running()
         if turn:
-            m.addAction(f"Przerwij asystenta: {turn.said[:40]}", lambda: threading.Thread(target=self.stop_all, daemon=True).start())
+            m.addAction(tr("Stop the assistant: {text}", text=turn.said[:40]), lambda: threading.Thread(target=self.stop_all, daemon=True).start())
 
-        recent = m.addMenu("Ostatnie dyktowania")
+        recent = m.addMenu(tr("Recent dictations"))
         if not self.history:
-            a = recent.addAction("(pusto)")
+            a = recent.addAction(tr("(empty)"))
             a.setEnabled(False)
         for h in reversed(self.history[-HISTORY_MENU:]):
             text = h.get("text", "")
@@ -1240,26 +1253,26 @@ class Daemon:
             a.triggered.connect(lambda _=False, s=text: self.copy(s))
         if self.history:
             recent.addSeparator()
-            recent.addAction("Kliknięcie kopiuje do schowka").setEnabled(False)
+            recent.addAction(tr("A click copies to the clipboard")).setEnabled(False)
         if self.history:
-            m.addAction("Wpisz ponownie ostatnie", self.retype)
+            m.addAction(tr("Type the last one again"), self.retype)
         m.addSeparator()
 
         if self.speaker.speaking:
-            m.addAction("Przestań mówić", self.speaker.stop)
+            m.addAction(tr("Stop speaking"), self.speaker.stop)
         elif self.speaker.last_text:
-            m.addAction("Powtórz ostatnią odpowiedź", lambda: self._say_now(self.speaker.last_text))
+            m.addAction(tr("Repeat the last reply"), lambda: self._say_now(self.speaker.last_text))
         if st.gpu != "off" or st.cpu != "off":
-            m.addAction("Zwolnij pamięć (model)", lambda: self.backend.unload_all("zwolniony ręcznie"))
-        for label, on, change in (("Asystent mówi", self.cfg.tts_enabled, lambda v: self.change("tts_enabled", v)),
-                                  ("Asystent widzi ekran", self.cfg.screen_share, lambda v: self.change("screen_share", v)),
-                                  ("Wstrzymaj", self.paused, self.set_paused)):
+            m.addAction(tr("Free the memory (model)"), lambda: self.backend.unload_all(tr("unloaded by hand")))
+        for label, on, change in ((tr("The assistant speaks"), self.cfg.tts_enabled, lambda v: self.change("tts_enabled", v)),
+                                  (tr("The assistant sees the screen"), self.cfg.screen_share, lambda v: self.change("screen_share", v)),
+                                  (tr("Pause"), self.paused, self.set_paused)):
             a = QAction(label, m, checkable=True, checked=on)
             a.triggered.connect(change)
             m.addAction(a)
         m.addSeparator()
-        m.addAction(QIcon.fromTheme("configure"), "Ustawienia…", self.open_settings)
-        m.addAction(QIcon.fromTheme("application-exit"), "Zakończ", self.quit)
+        m.addAction(QIcon.fromTheme("configure"), tr("Settings…"), self.open_settings)
+        m.addAction(QIcon.fromTheme("application-exit"), tr("Quit"), self.quit)
 
     # ---- menu actions --------------------------------------------------------------------
 
@@ -1288,7 +1301,7 @@ class Daemon:
         try:
             config.write(key, value)
         except (OSError, ValueError) as ex:
-            self.show_message(f"{NAME}: ustawienia", f"Nie zapisałem {key}: {ex}")
+            self.show_message(f"{NAME}: {tr('settings')}", tr("Could not save {name}: {error}", name=key, error=ex))
             return
         self.reload_config()
 
@@ -1300,33 +1313,33 @@ class Daemon:
         """Take over config.toml as it is now; only what changed is set up again."""
         cfg, err = config.load()
         if err:
-            self.show_message(f"{NAME}: ustawienia", err)
-            if "nieznane" not in err:  # unreadable: keep what works
+            self.show_message(f"{NAME}: {tr('settings')}", err)
+            if not isinstance(err, config.Unknown):  # unreadable: keep what works
                 return
-        old = dict(self.cfg.__dict__)
+        old = self.cfg.in_effect()
         self.cfg.__dict__.update(cfg.__dict__)
-        changed = {k for k, v in cfg.__dict__.items() if old.get(k) != v}
+        changed = {k for k, v in self.cfg.in_effect().items() if old.get(k) != v}
         log.info("settings changed: %s", ", ".join(sorted(changed)) or "none")
         if "sound_volume" in changed:
             self.sounds = Sounds(config.STATE_DIR / "sounds", self.cfg.sound_volume)
         if "desk_screens" in changed:
             self.desk._read_screens()
-        if changed & {"tts_voice", "tts_python"}:
+        if changed & {"voice_path", "tts_python"}:
             self.speaker.use(Path(self.cfg.tts_python).expanduser(), self.cfg.voice_path)
         if "tts_enabled" in changed and not self.cfg.tts_enabled:
             self.speaker.stop()
-        if changed & {"tts_voice", "tts_python", "tts_enabled"} and self.cfg.tts_enabled:
+        if changed & {"voice_path", "tts_python", "tts_enabled"} and self.cfg.tts_enabled:
             threading.Thread(target=self.speaker.warm, daemon=True).start()
         if "accessibility" in changed and self.cfg.accessibility:
             threading.Thread(target=self.controls.warm, daemon=True).start()
-        if any(k.startswith("shortcut_") for k in changed):
+        if "ui" in changed or any(k.startswith("shortcut_") for k in changed):  # KDE shows their names
             self._apply_shortcuts()
         if "mode" in changed and self.cfg.mode in ("cpu", "gpu"):
-            self.backend._unload("gpu" if self.cfg.mode == "cpu" else "cpu", f"tryb: tylko {self.cfg.mode.upper()}")
-        if changed & {"gpu_model", "gpu_fallback_model", "cpu_model", "language", "prompt", "hotwords", "vocabulary", "beam_size",
-                      "assistant_prompt", "assistant_vocabulary", "places", "models_dir", "cpu_python", "cpu_threads",
+            self.backend._unload("gpu" if self.cfg.mode == "cpu" else "cpu", tr("mode: CPU only") if self.cfg.mode == "cpu" else tr("mode: GPU only"))
+        if changed & {"gpu_model", "gpu_fallback_model", "cpu_model", "spoken", "style", "hotwords", "vocabulary", "beam_size",
+                      "command_style", "command_words", "models_dir", "cpu_python", "cpu_threads",
                       "gpu_runtime", "image"}:
-            self.backend.unload_all("ustawienia modelu zmienione: załaduję go od nowa")
+            self.backend.unload_all(tr("the model's settings changed: it will be loaded again"))
         self.refresh()
 
     def open_settings(self) -> None:

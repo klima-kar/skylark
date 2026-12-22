@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 from .config import RUNTIME_DIR, Config
+from .i18n import tr
 
 # These carry the hooks (asystent/.claude/settings.json) that stop and correct a turn at any step.
 HOOKED = {"claudeAgent"}
@@ -39,7 +40,7 @@ def command(cfg: Config) -> tuple[list[str], dict[str, str]]:
             return [str(exe), str(entry)], env
     found = cli(cfg)
     if not found:
-        raise OSError("nie znalazłem T3 Code (polecenia t3)")
+        raise OSError(tr("T3 Code (the t3 command) was not found"))
     return [found], env
 
 
@@ -47,7 +48,7 @@ def _options(model: dict) -> list[dict]:
     out = []
     for d in (model.get("capabilities") or {}).get("optionDescriptors") or []:
         if d.get("type") == "boolean":
-            choices = [{"id": "false", "label": "Nie"}, {"id": "true", "label": "Tak"}]
+            choices = [{"id": "false", "label": tr("No")}, {"id": "true", "label": tr("Yes")}]
             default = "true" if d.get("currentValue") is True else "false"
         else:
             choices = [{"id": str(o.get("id")), "label": str(o.get("label") or o.get("id"))} for o in d.get("options") or []]

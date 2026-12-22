@@ -21,7 +21,7 @@ Row {
         onPressedChanged: if (!pressed && Math.abs(value - s.value) > s.step / 4) s.moved(value)
         onMoved: if (!pressed) s.moved(value)
         background: Rectangle {
-            y: (parent.height - height) / 2; width: parent.width; height: 6; radius: 3; color: s.theme.line
+            y: (parent.height - height) / 2; width: parent.width; height: 6; radius: 3; color: Qt.alpha(s.theme.stroke, 0.55)
             Rectangle { width: t.visualPosition * parent.width; height: 6; radius: 3; color: s.theme.accent }
         }
         handle: Rectangle {
@@ -30,10 +30,11 @@ Row {
             border.color: s.theme.accent; border.width: t.pressed ? 7 : 5
             Behavior on border.width { NumberAnimation { duration: 90 } }
         }
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
         Focus { shown: t.visualFocus }
     }
     Text {
-        width: 64; height: 30; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignRight
+        width: 66; height: 30; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignRight
         text: s.show(t.value); color: s.theme.ink; font.weight: Font.Medium
         font.features: { "tnum": 1 }
     }

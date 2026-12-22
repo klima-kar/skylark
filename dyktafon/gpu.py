@@ -17,6 +17,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import tr
+
 KFD_PROCS = Path("/sys/class/kfd/kfd/proc")
 
 
@@ -135,13 +137,13 @@ def check(need_gb: float, reserve_gb: float, lock: Path, own_pids: set[int] = fr
     foreign = kfd_pids() - set(own_pids)
     if foreign:
         names = ", ".join(process_name(p) for p in sorted(foreign))
-        return Verdict(False, f"GPU liczy coś innego ({names})")
+        return Verdict(False, tr("the GPU is busy with something else ({names})", names=names))
     if lock_held(lock):
-        return Verdict(False, "trwa inne zadanie GPU (gpu_lock)")
+        return Verdict(False, tr("another GPU job is running (gpu_lock)"))
     v = vram_gb()
     if v is not None:
         used, total = v
         free = total - used
         if free < need_gb + reserve_gb:
-            return Verdict(False, f"za mało wolnego VRAM ({free:.1f} z {total:.0f} GB)")
-    return Verdict(True, "GPU wolne")
+            return Verdict(False, tr("too little free VRAM ({free:.1f} of {total:.0f} GB)", free=free, total=total))
+    return Verdict(True, tr("the GPU is free"))

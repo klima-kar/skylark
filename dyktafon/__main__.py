@@ -48,13 +48,21 @@ def send(msg: dict, timeout: float = 2.0) -> dict | None:
         s.close()
 
 
+def tr(text: str, **values) -> str:
+    """WHY not at the top: press and release must start at once, and mostly print nothing."""
+    from . import config, i18n
+
+    config.load()
+    return i18n.tr(text, **values)
+
+
 def setting(cmd: str, args: list[str]) -> int:
     """get KEY | set KEY VALUE: a list is given as JSON, everything else as it is."""
     from . import config
 
     cfg, _ = config.load()
     if len(args) != (2 if cmd == "set" else 1) or args[0] not in cfg.__dict__ or args[0] == "places":
-        print(f"dyktafon {cmd} KLUCZ{' WARTOŚĆ' if cmd == 'set' else ''}; klucze: {', '.join(cfg.__dict__)}", file=sys.stderr)
+        print(f"dyktafon {cmd} KEY{' VALUE' if cmd == 'set' else ''}; {tr('keys: {names}', names=', '.join(cfg.__dict__))}", file=sys.stderr)
         return 2
     old = getattr(cfg, args[0])
     if cmd == "get":
@@ -70,7 +78,7 @@ def setting(cmd: str, args: list[str]) -> int:
             value = float(args[1]) if type(old) is int and config.Config.__annotations__[args[0]] == "float" else type(old)(args[1])
         config.write(args[0], value)
     except (KeyError, ValueError, TypeError) as ex:
-        print(f"zła wartość dla {args[0]} ({type(old).__name__}): {ex}", file=sys.stderr)
+        print(tr("bad value for {name} ({kind}): {error}", name=args[0], kind=type(old).__name__, error=ex), file=sys.stderr)
         return 2
     send({"cmd": "reload"})
     return 0
@@ -84,12 +92,12 @@ def fetch(args: list[str]) -> int:
         print("\n".join(f.VOICES if args[0] == "voice" else config.MODEL_REPOS))
         return 0
     if len(args) != 2 or args[0] not in ("voice", "whisper"):
-        print("dyktafon fetch voice|whisper [NAZWA]", file=sys.stderr)
+        print("dyktafon fetch voice|whisper [NAME]", file=sys.stderr)
         return 2
     try:
         print(f.voice(args[1]) if args[0] == "voice" else f.whisper(config.load()[0], args[1]))
     except (OSError, ValueError) as ex:
-        print(f"nie pobrałem: {ex}", file=sys.stderr)
+        print(tr("not downloaded: {error}", error=ex), file=sys.stderr)
         return 1
     return 0
 
@@ -101,7 +109,7 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "daemon":
         if send({"cmd": "status"}, timeout=0.5) is not None:
-            print("dyktafon już działa", file=sys.stderr)
+            print(tr("dyktafon is already running"), file=sys.stderr)
             return 1
         from .daemon import run
 
@@ -122,22 +130,22 @@ def main(argv: list[str]) -> int:
 
     if cmd == "transcribe":
         if len(argv) < 2:
-            print("dyktafon transcribe PLIK.wav", file=sys.stderr)
+            print("dyktafon transcribe FILE.wav", file=sys.stderr)
             return 2
         reply = send({"cmd": "transcribe", "path": str(Path(argv[1]).resolve()),
                       "assistant": "--assistant" in argv}, timeout=180)
         if reply is None:
-            print("dyktafon nie działa (systemctl --user start dyktafon)", file=sys.stderr)
+            print(tr("dyktafon is not running (systemctl --user start dyktafon)"), file=sys.stderr)
             return 1
         if reply.get("error"):
-            print("błąd:", reply["error"], file=sys.stderr)
+            print(tr("error: {error}", error=reply["error"]), file=sys.stderr)
             return 1
         if "--json" in argv:
             print(json.dumps(reply, ensure_ascii=False, indent=2))
         else:
             print(reply.get("text", ""))
             print(f"({reply.get('backend')}, {reply.get('wait_ms')} ms"
-                  + (f", odrzucone: {reply['dropped']}" if reply.get("dropped") else "") + ")", file=sys.stderr)
+                  + (", " + tr("dropped: {text}", text=reply["dropped"]) if reply.get("dropped") else "") + ")", file=sys.stderr)
         return 0
 
     t = time.time()
@@ -161,7 +169,7 @@ def main(argv: list[str]) -> int:
     if reply is None:
         if cmd in ("release", "cancel", "stop"):
             return 0
-        print("dyktafon nie działa (systemctl --user start dyktafon)", file=sys.stderr)
+        print(tr("dyktafon is not running (systemctl --user start dyktafon)"), file=sys.stderr)
         return 1
     if cmd == "status":
         if "--json" in argv:
@@ -172,7 +180,7 @@ def main(argv: list[str]) -> int:
                 print(reply["note"])
             last = reply.get("last") or {}
             if last.get("text"):
-                print(f"ostatnio ({last.get('backend')}, {last.get('wait_ms')} ms): {last['text']}")
+                print(tr("last ({where}, {ms} ms): {text}", where=last.get('backend'), ms=last.get('wait_ms'), text=last['text']))
     return 0
 
 

@@ -14,6 +14,7 @@ from PyQt6.QtCore import QObject, pyqtClassInfo, pyqtSlot
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage
 
 from .config import RUNTIME_DIR
+from .i18n import tr
 
 log = logging.getLogger("dyktafon.kwin")
 
@@ -67,7 +68,7 @@ class KWin:
     def run(self, body: str, timeout: float = 1.0):
         """Run ``body`` (a JavaScript function body) inside KWin and return what it returns."""
         if not self.ok:
-            raise KWinError("KWin jest niedostępny (potrzebna KDE Plasma)")
+            raise KWinError(tr("KWin is not available (KDE Plasma is needed)"))
         scripting = ("/Scripting", "org.kde.kwin.Scripting")
         with self._lock:
             self._n += 1
@@ -81,14 +82,14 @@ class KWin:
                 self._call(*scripting, "unloadScript", name)
                 reply = self._call(*scripting, "loadScript", str(path), name)
                 if not reply or not isinstance(reply[0], int) or reply[0] < 0:
-                    raise KWinError(f"KWin nie przyjął skryptu: {reply[0] if reply else 'brak odpowiedzi'}")
+                    raise KWinError(tr("KWin did not take the script: {error}", error=reply[0] if reply else '–'))
                 self._call(f"/Scripting/Script{reply[0]}", "org.kde.kwin.Script", "run")
                 event.wait(timeout)
             finally:
                 self._sink.waiting.pop(token, None)
                 self._call(*scripting, "unloadScript", name)
         if not got:
-            raise KWinError("KWin nie odpowiedział")
+            raise KWinError(tr("KWin did not answer"))
         out = json.loads(got[0])
         if not out["ok"]:
             raise KWinError(out["error"])

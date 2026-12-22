@@ -7,21 +7,23 @@ ApplicationWindow {
     property var theme: app.theme
     property string page: app.startPage || "start"
     readonly property var pages: [
-        { id: "start", label: "Start", file: "StartPage.qml" },
-        { id: "dictation", label: "Dyktowanie", file: "DictationPage.qml" },
-        { id: "model", label: "Rozpoznawanie mowy", file: "ModelPage.qml" },
-        { id: "assistant", label: "Asystent", file: "AssistantPage.qml" },
-        { id: "voice", label: "Głos", file: "VoicePage.qml" },
-        { id: "screen", label: "Ekran i prywatność", file: "ScreenPage.qml" },
-        { id: "memory", label: "Strony i pamięć", file: "MemoryPage.qml" },
-        { id: "health", label: "Diagnostyka", file: "HealthPage.qml" }
+        { id: "start", label: qsTr("Start"), file: "StartPage.qml" },
+        { id: "dictation", label: qsTr("Dictation"), file: "DictationPage.qml" },
+        { id: "model", label: qsTr("Speech recognition"), file: "ModelPage.qml" },
+        { id: "assistant", label: qsTr("Assistant"), file: "AssistantPage.qml" },
+        { id: "voice", label: qsTr("Voice"), file: "VoicePage.qml" },
+        { id: "screen", label: qsTr("Screen and privacy"), file: "ScreenPage.qml" },
+        { id: "memory", label: qsTr("Pages and memory"), file: "MemoryPage.qml" },
+        { id: "health", label: qsTr("Diagnostics"), file: "HealthPage.qml" }
     ]
+    // The worst that the checks found: "fail", "warn" or "".
+    readonly property string trouble: ["fail", "warn"].find(s => app.checks.some(c => c.state === s)) || ""
     function go(id) { page = id }
 
     width: 1060; height: 760
     minimumWidth: 860; minimumHeight: 560
     visible: true
-    title: app.name + ": ustawienia"
+    title: app.title
     color: theme.bg
     font.pixelSize: 14
 
@@ -31,8 +33,8 @@ ApplicationWindow {
         width: 232; height: parent.height
         gradient: Gradient {
             GradientStop { position: app.dawn[0].at; color: app.dawn[0].color }
-            GradientStop { position: 0.62; color: app.dawn[1].color }
-            GradientStop { position: 0.86; color: app.dawn[2].color }
+            GradientStop { position: Math.max(0.55, 1 - 260 / side.height); color: app.dawn[1].color }
+            GradientStop { position: Math.max(0.82, 1 - 100 / side.height); color: app.dawn[2].color }
             GradientStop { position: app.dawn[3].at; color: app.dawn[3].color }
         }
         Row {
@@ -57,12 +59,20 @@ ApplicationWindow {
                     activeFocusOnTab: true
                     Accessible.role: Accessible.PageTab
                     Accessible.name: modelData.label
+                    Accessible.selected: on
                     Keys.onReturnPressed: win.go(modelData.id)
                     Keys.onSpacePressed: win.go(modelData.id)
                     Text {
-                        x: 14; anchors.verticalCenter: parent.verticalCenter
+                        x: 14; width: parent.width - 28 - (dot.visible ? 18 : 0); elide: Text.ElideRight
+                        anchors.verticalCenter: parent.verticalCenter
                         text: item.modelData.label; color: "white"; opacity: item.on ? 1 : 0.86
                         font.weight: item.on ? Font.DemiBold : Font.Normal
+                    }
+                    Rectangle {
+                        id: dot
+                        visible: item.modelData.id === "health" && !!win.trouble
+                        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                        width: 9; height: 9; radius: 5; color: win.trouble === "fail" ? "#FF7B7B" : "#FFC45C"
                     }
                     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: win.go(item.modelData.id) }
@@ -74,9 +84,10 @@ ApplicationWindow {
             anchors.bottom: parent.bottom; anchors.bottomMargin: 20
             Text {
                 width: parent.width; elide: Text.ElideRight; color: "#2A1533"; font.weight: Font.DemiBold
-                text: !app.status.alive ? "Usługa nie działa" : app.status.paused ? "Wstrzymany" : app.status.recording ? "Słucham" : "Gotowy"
+                text: !app.status.alive ? qsTr("Not running") : app.status.paused ? qsTr("Paused") : app.status.recording ? qsTr("Listening") : qsTr("Ready")
             }
-            Text { text: "wersja " + app.version; color: "#2A1533"; font.pixelSize: 12; opacity: 0.85 }
+            TapHandler { onTapped: win.go(app.status.alive ? "start" : "health") }
+            Text { text: qsTr("version %1").arg(app.version); color: "#2A1533"; font.pixelSize: 12; opacity: 0.85 }
         }
     }
 
@@ -105,7 +116,7 @@ ApplicationWindow {
             id: line
             x: 20; y: 11; width: Math.min(implicitWidth, loader.width - 100)
             wrapMode: Text.WordWrap; textFormat: Text.PlainText
-            color: toast.bad ? (win.theme.ink === "#EEF0FA" ? "#2B0B0B" : "white") : win.theme.mainInk
+            color: toast.bad ? win.theme.badInk : win.theme.mainInk
         }
         SequentialAnimation {
             id: show

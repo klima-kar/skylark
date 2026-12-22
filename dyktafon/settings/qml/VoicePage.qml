@@ -4,45 +4,57 @@ import QtQuick.Layouts
 Page {
     id: p
     readonly property var v: app.values
-    title: "Głos"
-    sub: "Asystent odzywa się tylko wtedy, gdy ma coś do powiedzenia: odpowiedź, kłopot albo pytanie."
+    // The voices of the language spoken come first.
+    readonly property var sorted: app.voices.slice().sort((a, b) => (b.code === app.voice.language) - (a.code === app.voice.language) || a.lang.localeCompare(b.lang) || a.label.localeCompare(b.label))
+    readonly property var own: app.voices.find(m => m.code === app.voice.language) || app.voices.find(m => m.code === "en")
+    readonly property var ready: [{ id: "", label: qsTr("To match the language (%1)").arg(own.label) }]
+        .concat(sorted.filter(m => m.installed).map(m => ({ id: m.id, label: m.label + " · " + m.lang })))
+    readonly property var more: sorted.filter(m => !m.installed)
+    title: qsTr("Voice")
+    sub: qsTr("The assistant speaks up only when it has something to say: an answer, a problem or a question.")
 
     Group {
         Setting {
-            title: "Asystent mówi na głos"
-            note: p.v.tts_enabled ? "" : "Odpowiedzi widać tylko na ekranie."
+            title: qsTr("The assistant speaks aloud")
+            note: !p.v.assistant_enabled ? qsTr("The assistant is off, so there is nobody to speak.") : p.v.tts_enabled ? "" : qsTr("The answers are only on the screen.")
             Toggle { checked: p.v.tts_enabled; onPicked: on => app.set("tts_enabled", on) }
         }
         Setting {
-            visible: p.v.tts_enabled; title: "Tempo"
-            Slide { from: 0.75; to: 3; step: 0.05; value: p.v.tts_speed; show: v => v.toFixed(2).replace(".", ",") + "×"; onMoved: v => app.setAndHear("tts_speed", v) }
+            visible: p.v.tts_enabled; title: qsTr("Voice")
+            note: !app.status.alive ? qsTr("The service is not running, so you cannot listen now.")
+                : app.busy[app.voice.name] ? qsTr("Downloading: %1").arg(app.busy[app.voice.name])
+                : !app.voice.installed ? qsTr("This voice is not on the disk yet.") : qsTr("You will hear a sample when you choose.")
+            Row {
+                spacing: 8
+                Choice { width: 270; options: p.ready; value: app.voice.id; onPicked: id => app.pickVoice(id) }
+                Btn {
+                    text: app.status.speaking ? qsTr("Speaking…") : qsTr("Listen")
+                    enabled: !!app.status.alive && !app.status.speaking && app.voice.installed; onClicked: app.tell("voice_sample")
+                }
+            }
         }
         Setting {
-            visible: p.v.tts_enabled; title: "Głośność"
-            Slide { from: 0.1; to: 1; step: 0.05; value: p.v.tts_volume; show: v => Math.round(v * 100) + "%"; onMoved: v => app.setAndHear("tts_volume", v) }
+            visible: p.v.tts_enabled; title: qsTr("Speed")
+            Slide { from: 0.75; to: 3; step: 0.05; value: p.v.tts_speed; show: v => p.num(v, 2) + "×"; onMoved: v => app.setAndHear("tts_speed", v) }
         }
         Setting {
-            visible: p.v.tts_enabled; title: "Próbka"
-            Btn { text: "Posłuchaj"; enabled: !!app.status.alive && !app.status.speaking; onClicked: app.tell("voice_sample") }
+            visible: p.v.tts_enabled; title: qsTr("Volume")
+            Slide { from: 0.1; to: 1; step: 0.05; value: p.v.tts_volume; show: v => p.percent(v); onMoved: v => app.setAndHear("tts_volume", v) }
         }
     }
 
     Group {
-        title: "Głosy"
-        enabled: p.v.tts_enabled; opacity: enabled ? 1 : 0.5
+        title: qsTr("More voices")
+        visible: p.v.tts_enabled && p.more.length > 0
         Repeater {
-            model: app.voices
+            model: p.more
             Setting {
                 required property var modelData
                 title: modelData.label
-                note: modelData.lang
-                Row {
-                    Text { rightPadding: 4; height: 36; verticalAlignment: Text.AlignVCenter; visible: modelData.id === app.voice && modelData.installed; text: "Wybrany"; color: p.theme.good; font.weight: Font.DemiBold }
-                    Btn { visible: modelData.installed && modelData.id !== app.voice; text: "Wybierz"; onClicked: app.pickVoice(modelData.id) }
-                    Btn {
-                        visible: !modelData.installed; enabled: !app.busy[modelData.id]
-                        text: app.busy[modelData.id] || "Pobierz"; onClicked: app.download("voice", modelData.id)
-                    }
+                note: modelData.lang + " · 63 MB"
+                Btn {
+                    enabled: !app.busy[modelData.id]
+                    text: app.busy[modelData.id] || qsTr("Download and use"); onClicked: app.download("voice", modelData.id)
                 }
             }
         }

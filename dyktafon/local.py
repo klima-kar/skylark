@@ -19,6 +19,7 @@ from PyQt6.QtDBus import QDBusConnection, QDBusMessage
 
 from .desk import DeskError
 from .hands import Ambiguous, Hands, Refused
+from .i18n import tr
 from .kwin import KWinError
 from .a11y import ControlsError
 from .quick import number, parse, plain, same_name
@@ -46,14 +47,14 @@ class Done:
     note: str = ""  # for the assistant's next turn: what the user had done meanwhile
 
 
-def spoken_time(t: datetime, language: str = "pl") -> str:
+def spoken_time(t: datetime, language: str = "en") -> str:
     if language != "pl":
         return f"It is {t:%H:%M}."
     h = _HOURS[t.hour] if t.hour <= 20 else f"dwudziesta {_HOURS[t.hour - 20]}"
     return f"Jest {h}." if t.minute == 0 else f"Jest {h if t.hour else 'zero'} {'zero ' if t.minute < 10 else ''}{t.minute}."
 
 
-def spoken_date(t: datetime, language: str = "pl") -> str:
+def spoken_date(t: datetime, language: str = "en") -> str:
     if language != "pl":
         return f"Today is {t:%A}, {t:%B} {t.day}."
     d = _ORDINALS[t.day - 1] if t.day <= 20 else ("dwudziesty " + _ORDINALS[t.day - 21] if t.day < 30 else
@@ -61,7 +62,7 @@ def spoken_date(t: datetime, language: str = "pl") -> str:
     return f"Dziś jest {_DAYS[t.weekday()]}, {d} {_MONTHS[t.month - 1]}."
 
 
-def spoken_span(seconds: float, language: str = "pl") -> str:
+def spoken_span(seconds: float, language: str = "en") -> str:
     """"5 minut", "2 godziny", "1 minutę": after "za"."""
     s = round(seconds)
     n, forms = (s // 3600, ("godzinę", "godziny", "godzin")) if s >= 3600 and s % 3600 == 0 else (
@@ -81,7 +82,7 @@ class Local:
     def understand(self, text: str) -> dict | None:
         """The command in ``text``, with what only this moment tells: routines, numbers on the screen."""
         p = plain(text)
-        bare = re.sub(r"^(?:uruchom|wlacz|odpal|zrob|otworz|start|run) (?:zestaw |routine )?", "", p)
+        bare = re.sub(r"^(?:uruchom|wlacz|odpal|zrob|otworz|start|run|do|open|launch) (?:the |my )?(?:zestaw |routine )?", "", p)
         for name in self.daemon.routines.all():
             if plain(name) in (p, bare):
                 return {"do": "routine", "name": name}
@@ -98,11 +99,11 @@ class Local:
         do = intent["do"]
         try:
             if do in NEEDS_SCREEN and self.desk.locked():
-                return Done("Ekran jest zablokowany", "Ekran jest zablokowany.", ok=False)
+                return Done(tr("The screen is locked"), tr("The screen is locked."), ok=False)
             done = getattr(self, f"_{do}")(intent)
         except Ambiguous as ex:
             n = self.hands.show_numbers(ex.window, ex.controls)
-            return Done("Które? Powiedz numer", f"Pasuje {n}. Powiedz numer.")
+            return Done(tr("Which one? Say its number"), tr("{n} match. Say the number.", n=n))
         except (Refused, ControlsError, DeskError, KWinError, OSError) as ex:
             log.info("%s: %s", intent, ex)
             return None
@@ -124,7 +125,7 @@ class Local:
             at = {"monitor": m.alias, "x": m.w * m.scale / 2, "y": m.h * m.scale / 2}
         n = i["amount"]
         self._act({"action": "scroll", "monitor": at["monitor"], "x": at["x"], "y": at["y"], "amount": n})
-        return Done("Na sam dół" if n > 100 else "Na samą górę" if n < -100 else "W dół" if n > 0 else "W górę")
+        return Done(tr("To the bottom") if n > 100 else tr("To the top") if n < -100 else tr("Down") if n > 0 else tr("Up"))
 
     def _named_window(self, query: str) -> dict | None:
         """The one application meant; None when no window surely has that name."""
@@ -139,45 +140,45 @@ class Local:
 
     def _window(self, i: dict) -> Done | None:
         query, action = i["query"], i["action"]
-        w = {"id": "active", "title": "okno"} if query == "active" else self._named_window(query)
+        w = {"id": "active", "title": tr("window")} if query == "active" else self._named_window(query)
         if w is None or action == "close" and query != "active" and self._is_page(w, query):
             return None
         r = self.desk.window(w["id"], action, i.get("monitor"))
         now = r.get("window") or {}
         if action == "close" and now:
-            return Done("Okno pyta o coś przed zamknięciem", "Okno pyta o coś przed zamknięciem.", ok=False)
-        verb = {"close": "Zamknięte", "minimize": "Zminimalizowane", "maximize": "Zmaksymalizowane", "restore": "Przywrócone",
-                "fullscreen": "Pełny ekran", "left_half": "Lewa połowa", "right_half": "Prawa połowa",
-                "move": "Przeniesione", "focus": "Na wierzchu"}[action]
+            return Done(tr("The window asks something before it closes"), tr("The window asks something before it closes."), ok=False)
+        verb = {"close": tr("Closed"), "minimize": tr("Minimized"), "maximize": tr("Maximized"), "restore": tr("Restored"),
+                "fullscreen": tr("Full screen"), "left_half": tr("Left half"), "right_half": tr("Right half"),
+                "move": tr("Moved"), "focus": tr("In front")}[action]
         name = now.get("title") or w["title"]
-        return Done(f"{verb}: {name[:50]}", note=f"okno „{name[:60]}”: {action}" + (f" na {i['monitor']}" if i.get("monitor") else ""))
+        return Done(f"{verb}: {name[:50]}", note=f"window “{name[:60]}”: {action}" + (f" to {i['monitor']}" if i.get("monitor") else ""))
 
     def _tab(self, i: dict) -> Done | None:
         active = next((w for w in self.desk.windows.list() if w["active"]), None)
         if not active or not BROWSERS.search(f"{active['app']} {active['cls']}"):
             return None
         self._act({"action": "keys", "combo": i["combo"]})
-        return Done({"ctrl+w": "Karta zamknięta", "ctrl+t": "Nowa karta", "ctrl+shift+t": "Karta przywrócona", "f5": "Odświeżam",
-                     "ctrl+tab": "Następna karta", "ctrl+shift+tab": "Poprzednia karta", "alt+left": "Wstecz"}[i["combo"]])
+        return Done({"ctrl+w": tr("Tab closed"), "ctrl+t": tr("New tab"), "ctrl+shift+t": tr("Tab reopened"), "f5": tr("Reloading"),
+                     "ctrl+tab": tr("Next tab"), "ctrl+shift+tab": tr("Previous tab"), "alt+left": tr("Back")}[i["combo"]])
 
     # ---- buttons -------------------------------------------------------------------------------
 
     def _click(self, i: dict) -> Done:
         c = self.hands.click_on(i["name"], role=i.get("kind"), by_user=True)
-        return Done(f"Kliknięte: {c['name'][:60]}", note=f"kliknięto „{c['name'][:60]}”")
+        return Done(tr("Clicked: {name}", name=c['name'][:60]), note=f"clicked “{c['name'][:60]}”")
 
     def _numbers(self, i: dict) -> Done:
         self.hands.show_numbers()
-        return Done("Powiedz numer")
+        return Done(tr("Say a number"))
 
     def _number(self, i: dict) -> Done:
         c = self.hands.click_number(i["n"])
-        return Done(f"Kliknięte: {c['name'][:60]}", note=f"kliknięto „{c['name'][:60]}”")
+        return Done(tr("Clicked: {name}", name=c['name'][:60]), note=f"clicked “{c['name'][:60]}”")
 
     def _clear(self, i: dict) -> Done:
         self.hands.hide_numbers()
         self.desk.clear()
-        return Done("Ekran czysty")
+        return Done(tr("Screen cleared"))
 
     # ---- applications and pages ------------------------------------------------------------------
 
@@ -185,11 +186,11 @@ class Local:
         query, monitor = i["query"], i.get("monitor")
         if not i.get("page"):
             place = next(((n, u) for n, u in self.cfg.places.items() if same_name(query, n)), None)
-            apps = [a for _, a in find_apps(query, self.cfg.language) if same_name(query, a.name)]
+            apps = [a for _, a in find_apps(query, self.cfg.user_language, self.cfg.ui) if same_name(query, a.name)]
             if apps and not place:
-                self.daemon.hud.show(f"Otwieram: {apps[0].name}")
+                self.daemon.hud.show(tr("Opening: {name}", name=apps[0].name))
                 r = self.desk.open_app(apps[0].id, monitor)
-                return Done(f"Otwarte: {r['app']}" if r.get("window") else f"{r['app']} się uruchamia", note=f"otwarto {r['app']}")
+                return Done(tr("Opened: {name}", name=r['app']) if r.get("window") else tr("{name} is starting", name=r['app']), note=f"opened {r['app']}")
         pages = self.desk.pages.find(query, self.cfg.places, self.cfg.browser_history, 5)
         host = lambda p: (urlsplit(p["url"]).hostname or "").removeprefix("www.")  # noqa: E731
         sure = [p for p in pages if p["score"] >= 0.85 and (
@@ -200,7 +201,7 @@ class Local:
         self.desk.open_url(sure[0]["url"])
         if monitor:
             threading.Thread(target=self._browser_to, args=(monitor,), daemon=True).start()
-        return Done(f"Otwarte: {sure[0]['title'][:50] or host(sure[0])}", note=f"otwarto stronę {sure[0]['url'][:120]}")
+        return Done(tr("Opened: {name}", name=sure[0]['title'][:50] or host(sure[0])), note=f"opened the page {sure[0]['url'][:120]}")
 
     def _browser_to(self, monitor: str) -> None:
         time.sleep(0.6)
@@ -220,25 +221,25 @@ class Local:
     def _search(self, i: dict) -> Done:
         where = {"google": "https://www.google.com/search?q=", "youtube": "https://www.youtube.com/results?search_query="}
         self.desk.open_url(where[i["where"]] + quote_plus(i["query"]))
-        return Done(f"Szukam: {i['query']}", note=f"wyszukano „{i['query']}” w {i['where']}")
+        return Done(tr("Searching: {text}", text=i['query']), note=f"searched {i['where']} for “{i['query']}”")
 
     def _routine(self, i: dict) -> Done:
         failed = self.daemon.run_routine(i["name"])
         if failed:
-            return Done(f"{i['name']}: nie wszystko się udało", f"Nie udało się: {'; '.join(failed)[:200]}", ok=False)
-        return Done(f"{i['name']}: gotowe", note=f"uruchomiono zestaw „{i['name']}”")
+            return Done(tr("{name}: not everything worked", name=i['name']), tr("This failed: {what}", what='; '.join(failed)[:200]), ok=False)
+        return Done(tr("{name}: done", name=i['name']), note=f"ran the routine “{i['name']}”")
 
     def _save_routine(self, i: dict) -> Done | None:
         name = i["name"][:1].upper() + i["name"][1:]
         r = self.daemon.desk_command({"cmd": "routine", "op": "save", "name": name, "from_windows": True})
         if not r["ok"]:
             return None
-        return Done(f"Zapamiętane: {name}")
+        return Done(tr("Remembered: {text}", text=name))
 
     def _remember(self, i: dict) -> Done | None:
         text = i["text"][:1].upper() + i["text"][1:]
         r = self.daemon.desk_command({"cmd": "remember", "text": text})
-        return Done(f"Zapamiętane: {text[:80]}") if r["ok"] else None
+        return Done(tr("Remembered: {text}", text=text[:80])) if r["ok"] else None
 
     # ---- sound ------------------------------------------------------------------------------------
 
@@ -247,24 +248,24 @@ class Local:
         if "mute" in i:
             if subprocess.run(["wpctl", "set-mute", sink, "1" if i["mute"] else "0"], check=False, timeout=3).returncode:
                 return None
-            return Done("Wyciszone" if i["mute"] else "Dźwięk włączony")
+            return Done(tr("Muted") if i["mute"] else tr("Sound on"))
         level = f"{i['level']}%" if "level" in i else f"{abs(i['delta'])}%{'+' if i['delta'] > 0 else '-'}"
         if subprocess.run(["wpctl", "set-volume", "-l", "1.0", sink, level], check=False, timeout=3).returncode:
             return None
         out = subprocess.run(["wpctl", "get-volume", sink], capture_output=True, text=True, timeout=3).stdout
         m = re.search(r"([\d.]+)", out)
-        return Done(f"Głośność {float(m.group(1)):.0%}" if m else "Głośność zmieniona")
+        return Done(tr("Volume {level:.0%}", level=float(m.group(1))) if m else tr("Volume changed"))
 
     def _voice(self, i: dict) -> Done:
         if "volume" in i:
             self.daemon.set_tts_volume(round(min(1.0, max(0.1, self.cfg.tts_volume + i["volume"])), 2))
-            return Done(f"Głos: {self.cfg.tts_volume:.0%}")
+            return Done(tr("Voice: {level:.0%}", level=self.cfg.tts_volume))
         self.daemon.set_tts_speed(round(min(3.0, max(0.75, self.cfg.tts_speed + i["speed"])), 2))
-        return Done(f"Tempo głosu: {self.cfg.tts_speed:g}×", "Teraz mówię w takim tempie.")
+        return Done(tr("Voice speed: {speed:g}×", speed=self.cfg.tts_speed), tr("I speak at this speed now."))
 
     def _repeat(self, i: dict) -> Done:
         last = self.daemon.speaker.last_text
-        return Done("Powtarzam", last) if last else Done("Nie mam czego powtórzyć", ok=False)
+        return Done(tr("Again"), last) if last else Done(tr("There is nothing to repeat"), ok=False)
 
     def _media(self, i: dict) -> Done | None:
         bus = QDBusConnection.sessionBus()
@@ -284,28 +285,27 @@ class Local:
         order = ["Paused", "Playing", "Stopped"] if want == "Play" else ["Playing", "Paused"]
         target = next((n for s in order for n in found if state[n] == s), None)
         if target is None:
-            return Done("Nic teraz nie gra", ok=False)
+            return Done(tr("Nothing is playing"), ok=False)
         call(target, path, player, want)
         if want == "Pause":
             self._paused = target
-        return Done({"Pause": "Pauza", "Play": "Gram dalej", "Next": "Następny", "Previous": "Poprzedni"}[want])
+        return Done({"Pause": tr("Paused"), "Play": tr("Playing"), "Next": tr("Next"), "Previous": tr("Previous")}[want])
 
     # ---- time and the rest ------------------------------------------------------------------------
 
     def _time(self, i: dict) -> Done:
         now = datetime.now()
-        return Done(f"{now:%H:%M}", spoken_time(now, self.cfg.language))
+        return Done(f"{now:%H:%M}", spoken_time(now, self.cfg.voice_language))
 
     def _date(self, i: dict) -> Done:
-        s = spoken_date(datetime.now(), self.cfg.language)
-        return Done(s, s)
+        now = datetime.now()
+        return Done(spoken_date(now, self.cfg.ui), spoken_date(now, self.cfg.voice_language))
 
     def _remind(self, i: dict) -> Done:
         self.daemon.later.remind(time.time() + i["seconds"], i["text"])
-        span = spoken_span(i["seconds"], self.cfg.language)
-        return Done(f"Za {span}: {i['text'] or 'koniec czasu'}",
-                    f"Dobrze, za {span}." if self.desk.locked() else "")
+        return Done(tr("In {span}: {text}", span=spoken_span(i["seconds"], self.cfg.ui), text=i["text"] or tr("time is up")),
+                    tr("All right, in {span}.", span=spoken_span(i["seconds"], self.cfg.voice_language)) if self.desk.locked() else "")
 
     def _lock(self, i: dict) -> Done:
         subprocess.run(["loginctl", "lock-session"], check=False, timeout=3)
-        return Done("Blokuję ekran")
+        return Done(tr("Locking the screen"))
