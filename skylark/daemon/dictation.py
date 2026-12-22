@@ -181,7 +181,7 @@ class Dictation(QObject):
         if session.for_assistant:
             return False
         held_shortcut = session.by_shortcut and self._settings.shortcut_hold
-        return held_shortcut or bool(self._modifiers.held())
+        return held_shortcut or (bool(self._modifiers.held()) and not self._modifiers.can_lift())
 
     def _transcribes_while_recording(self) -> bool:
         if self._settings.stream != "gpu":

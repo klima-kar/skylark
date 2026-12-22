@@ -1,4 +1,5 @@
 import logging
+import os
 import select
 import threading
 import time
@@ -20,7 +21,7 @@ _MODIFIERS = {
     ecodes.KEY_RIGHTMETA: "meta",
 }
 _OWN_DEVICES = "skylark-"
-_KEY_DOWN = 1
+_KEY_UP, _KEY_DOWN = 0, 1
 _POLL_SECONDS = 0.4
 _SECONDS_WITHOUT_KEYBOARDS = 2
 _SECONDS_AFTER_UNPLUGGING = 1
@@ -31,15 +32,32 @@ class Keyboards:
         self._open: list[InputDevice] = []
         self._one_was_unplugged = False
         self._warned = False
+        self._lock = threading.RLock()
 
     def held(self) -> set[str]:
         modifiers: set[str] = set()
-        for keyboard in self._devices():
-            try:
-                modifiers |= {_MODIFIERS[key] for key in keyboard.active_keys() if key in _MODIFIERS}
-            except OSError:
-                self._one_was_unplugged = True
+        with self._lock:
+            for keyboard in self._devices():
+                try:
+                    modifiers |= {_MODIFIERS[key] for key in _held_on(keyboard)}
+                except OSError:
+                    self._one_was_unplugged = True
         return modifiers
+
+    def can_lift(self) -> bool:
+        with self._lock:
+            return all(os.access(keyboard.path, os.W_OK) for keyboard in self._devices())
+
+    def lift(self) -> bool:
+        with self._lock:
+            try:
+                for keyboard in self._devices():
+                    if keys := _held_on(keyboard):
+                        _release_for_everyone_else(keyboard, keys)
+            except OSError as error:
+                log.warning("the held modifiers cannot be lifted: %s", error)
+                return False
+        return True
 
     def readable(self) -> bool:
         return bool(self._devices())
@@ -48,10 +66,11 @@ class Keyboards:
         return [keyboard.path for keyboard in self._devices()]
 
     def refresh(self) -> None:
-        before = self._open
-        self._open = [device for path in list_devices() if (device := _opened_keyboard(path))]
-        self._one_was_unplugged = False
-        _close(before)
+        with self._lock:
+            before = self._open
+            self._open = [device for path in list_devices() if (device := _opened_keyboard(path))]
+            self._one_was_unplugged = False
+            _close(before)
         if not self._open and not self._warned:
             self._warned = True
             log.warning("no readable keyboard: Ctrl + button cannot be detected")
@@ -65,6 +84,8 @@ class Keyboards:
 _keyboards = Keyboards()
 held = _keyboards.held
 readable = _keyboards.readable
+can_lift = _keyboards.can_lift
+lift = _keyboards.lift
 refresh = _keyboards.refresh
 
 
@@ -112,6 +133,25 @@ class DoubleEsc:
         completed = is_esc and now - self._last_esc < self._gap
         self._last_esc = now if is_esc and not completed else float("-inf")
         return completed
+
+
+def _held_on(keyboard: InputDevice) -> list[int]:
+    return [key for key in keyboard.active_keys() if key in _MODIFIERS]
+
+
+def _release_for_everyone_else(keyboard: InputDevice, keys: list[int]) -> None:
+    _write(keyboard, keys, _KEY_UP)
+    keyboard.grab()
+    try:
+        _write(keyboard, keys, _KEY_DOWN)
+    finally:
+        keyboard.ungrab()
+
+
+def _write(keyboard: InputDevice, keys: list[int], value: int) -> None:
+    for key in keys:
+        keyboard.write(ecodes.EV_KEY, key, value)
+    keyboard.write(ecodes.EV_SYN, ecodes.SYN_REPORT, 0)
 
 
 def _opened_keyboard(path: str) -> InputDevice | None:

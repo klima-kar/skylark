@@ -214,6 +214,22 @@ class HeldKeys(InTemporaryFolder):
         self.devices["/dev/input/event2"].active_keys.assert_not_called()
         self.devices["/dev/input/event3"].close.assert_called_once()
 
+    def test_a_held_modifier_is_lifted_for_everyone_else(self):
+        keyboard = self.devices["/dev/input/event1"]
+        self.assertTrue(Keyboards().lift())
+        steps = [
+            (name, *arguments[1:]) for name, arguments, _ in keyboard.method_calls if name != "active_keys"
+        ]
+        ctrl, shift, end = ecodes.KEY_RIGHTCTRL, ecodes.KEY_LEFTSHIFT, ecodes.SYN_REPORT
+        up = [("write", ctrl, 0), ("write", shift, 0), ("write", end, 0)]
+        down = [("write", ctrl, 1), ("write", shift, 1), ("write", end, 0)]
+        self.assertEqual(steps[1:], [*up, ("grab",), *down, ("ungrab",)])
+
+    def test_a_keyboard_that_takes_no_events(self):
+        self.devices["/dev/input/event1"].write.side_effect = OSError("read only")
+        with self.assertLogs("skylark.keys", "WARNING"):
+            self.assertFalse(Keyboards().lift())
+
     def test_an_unplugged_keyboard_is_looked_for_again(self):
         keyboards = Keyboards()
         self.assertTrue(keyboards.readable())

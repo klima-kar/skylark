@@ -58,9 +58,18 @@ class FakeTyper:
 class FakeModifiers:
     def __init__(self) -> None:
         self.keys: set[str] = set()
+        self.liftable = True
+        self.lifted = 0
 
     def held(self) -> set[str]:
         return self.keys
+
+    def can_lift(self) -> bool:
+        return self.liftable
+
+    def lift(self) -> bool:
+        self.lifted += self.liftable
+        return self.liftable
 
     def readable(self) -> bool:
         return True

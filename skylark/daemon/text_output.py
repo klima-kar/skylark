@@ -16,6 +16,10 @@ class Modifiers(Protocol):
 
     def readable(self) -> bool: ...
 
+    def can_lift(self) -> bool: ...
+
+    def lift(self) -> bool: ...
+
     def refresh(self) -> object: ...
 
 
@@ -26,7 +30,7 @@ class TextOutput:
         self._modifiers = modifiers
 
     def type(self, text: str, after_shortcut: bool = False) -> None:
-        if after_shortcut or self._modifiers.held():
+        if after_shortcut or (self._modifiers.held() and not self._modifiers.lift()):
             self._wait_until_letters_are_not_commands()
         ending = " " if self._settings.trailing_space else ""
         self._typer.type(text + ending, self._settings.type_delay_ms)

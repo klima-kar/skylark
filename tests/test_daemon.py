@@ -154,8 +154,20 @@ class TheButtonByDefault(RunningDaemon):
         self.assertSoon(lambda: self.threads.started)
         self.assertEqual(self.threads.expected, ["new"])
 
-    def test_with_ctrl_it_types_once_the_key_is_let_go(self):
+    def test_with_ctrl_held_it_types_in_every_pause(self):
         self.modifiers.keys = {"ctrl"}
+        self.backend.hears = "Hello."
+        self.ask(cmd="press")
+        self.assertSoon(lambda: self.microphone.on_phrase)
+        for typed in (["Hello. "], ["Hello. ", "Hello. "]):
+            self.assertTrue(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32), None))
+            self.assertSoon(lambda typed=typed: self.typer.typed == typed)
+        self.assertEqual((self.modifiers.lifted, self.threads.started), (2, []))
+        self.ask(cmd="release")
+        self.assertSoon(self.history)
+
+    def test_a_ctrl_that_cannot_be_lifted_is_waited_for(self):
+        self.modifiers.keys, self.modifiers.liftable = {"ctrl"}, False
         self.backend.hears = "Hello."
         self.ask(cmd="press")
         self.assertSoon(lambda: self.microphone.on_phrase)
