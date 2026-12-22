@@ -4,11 +4,13 @@ from typing import NamedTuple
 
 from skylark import paths
 from skylark.i18n import tr
+from skylark.setup.check import output_of
 from skylark.setup.console import detail, heading, warn
 
 _CONFIG = paths.CONFIG_DIR.parent
 _SHARE = paths.DATA_DIR.parent
 _COMMANDS = Path.home() / ".local/bin"
+_ICONS_CHANGED = ("/KIconLoader", "org.kde.KIconLoader", "iconChanged", "i", "0")
 
 
 class Link(NamedTuple):
@@ -33,6 +35,7 @@ def create() -> None:
         path.unlink(missing_ok=True)
         path.symlink_to(target)
         detail(f"{path} -> {target}")
+    _show_the_new_icon_in_running_programs()
     if str(_COMMANDS) not in os.environ.get("PATH", "").split(":"):
         warn(
             tr("{folder} is not in this shell's PATH: use {command}", folder=_COMMANDS, command=COMMAND.path)
@@ -45,6 +48,10 @@ def remove() -> None:
         if path.is_symlink() and path.resolve() == target.resolve():
             path.unlink()
             detail(tr("removed: {path}", path=path))
+
+
+def _show_the_new_icon_in_running_programs() -> None:
+    output_of("busctl", "--user", "emit", *_ICONS_CHANGED)
 
 
 def _keep_a_real_file(path: Path) -> None:

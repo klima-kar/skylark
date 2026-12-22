@@ -9,7 +9,15 @@ from skylark import paths
 from skylark.assistant import t3
 from skylark.config import Config, Problem
 from skylark.input import layout, solaar
-from skylark.setup import assistant_checks, desktop_checks, doctor, downloads, packages, speech_checks
+from skylark.setup import (
+    assistant_checks,
+    desktop_checks,
+    doctor,
+    downloads,
+    links,
+    packages,
+    speech_checks,
+)
 from skylark.setup.check import Check
 from skylark.speech import gpu
 from skylark.speech.models import MODELS
@@ -27,6 +35,34 @@ CODEX = {**CLAUDE, "id": "codex", "label": "Codex", "hooks": False}
 
 def states(checks) -> list[tuple[str, str]]:
     return [(check.title, check.state) for check in checks]
+
+
+class Links(InTemporaryFolder):
+    def setUp(self) -> None:
+        super().setUp()
+        self.icon = self.folder / "icons/skylark.svg"
+        self.replace(links, "LINKS", (links.Link(self.icon, paths.LOGO),))
+        self.output_of = mock.Mock(return_value="")
+        self.replace(links, "output_of", self.output_of)
+
+    def test_running_programs_are_told_about_the_new_icon(self) -> None:
+        def icon_is_there(*command: str) -> str:
+            self.assertTrue(self.icon.exists())
+            return ""
+
+        self.output_of.side_effect = icon_is_there
+        with redirect_stdout(io.StringIO()):
+            links.create()
+        self.assertIn("iconChanged", self.output_of.call_args.args)
+
+    def test_only_its_own_links_are_removed(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            links.create()
+            links.remove()
+            self.assertFalse(self.icon.is_symlink())
+            self.icon.write_text("someone else's")
+            links.remove()
+        self.assertTrue(self.icon.exists())
 
 
 class Doctor(InTemporaryFolder):

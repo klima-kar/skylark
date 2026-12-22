@@ -91,6 +91,14 @@ def wing(lift: float = 0.0) -> str:
     return f"M32 47.5 {leading_edge} {feathers} C41.8 38.2 37.4 42 32 42 Z"
 
 
+def both_wings() -> str:
+    right = wing().removesuffix(" Z")
+    mirrored = [f"{GRID - float(x):g} {y}" for x, y in re.findall(r"([\d.]+) ([\d.]+)", right)]
+    back = mirrored[-2::-1]
+    left = (f"C{' '.join(back[start : start + 3])}" for start in range(0, len(back), 3))
+    return " ".join([right, *left, "Z"])
+
+
 def mark(lift: float = 0.0) -> QPainterPath:
     microphone = QPainterPath()
     microphone.setFillRule(Qt.FillRule.WindingFill)
@@ -191,10 +199,7 @@ def _path(svg_path: str) -> QPainterPath:
 def _mark_svg(fill: str) -> str:
     x, y, width, height = MICROPHONE.getRect()
     size = f'x="{x:g}" y="{y:g}" width="{width:g}" height="{height:g}" rx="{width / 2:g}"'
-    return (
-        f'<g fill="{fill}"><rect {size}/><path d="{wing()}"/>'
-        f'<path transform="matrix(-1 0 0 1 {GRID} 0)" d="{wing()}"/><path d="{TAIL}"/></g>'
-    )
+    return f'<g fill="{fill}"><rect {size}/><path d="{both_wings()}"/><path d="{TAIL}"/></g>'
 
 
 if __name__ == "__main__":
