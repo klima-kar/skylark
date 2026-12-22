@@ -52,3 +52,7 @@ systemctl --user restart skylark; journalctl --user -u skylark -f
 ```
 
 The code has no comments, and a test keeps it so. If something needs one, make the code clearer.
+
+## License
+
+[GPL-3.0](LICENSE)
