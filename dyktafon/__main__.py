@@ -104,7 +104,7 @@ def fetch(args: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "status"
-    if cmd in ("-h", "--help", "help"):
+    if cmd == "help" or {"-h", "--help"} & set(argv[:2]):  # `ask --help` is not a command to pass on
         print(__doc__.strip())
         return 0
     if cmd == "daemon":

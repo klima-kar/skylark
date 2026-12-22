@@ -1209,6 +1209,7 @@ class Daemon:
             "level": round(self.level, 3) if self.recorder else 0,
             "kind": (self.recorder.session.assistant or "dictate") if self.recorder else "",  # type: ignore[attr-defined]
             "speaking": self.speaker.speaking,
+            "assistant_working": bool(self.turns.running()),
             "shortcut_errors": self.shortcuts.errors,
             "assistant": {"said": t.said, "step": self.hud.shown} if (t := self.turns.running()) else None,
         }
