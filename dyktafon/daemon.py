@@ -1400,6 +1400,8 @@ def run() -> int:
     logging.basicConfig(level=logging.INFO, handlers=handlers,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
+    # WHY: without a hook of our own PyQt aborts the whole process on any exception in a slot.
+    sys.excepthook = lambda *ex: log.critical("unhandled error", exc_info=ex)
     app = QApplication(sys.argv)
     app.setApplicationName("dyktafon")
     app.setDesktopFileName("dyktafon")

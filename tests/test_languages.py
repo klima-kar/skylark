@@ -52,6 +52,10 @@ class Catalogues(unittest.TestCase):
         for code in set(i18n.languages()) - {"en"}:
             self.assertEqual([s for s in tables if s not in i18n.catalogue(code)], [])
 
+    def test_a_value_may_have_any_name(self):
+        self.assertEqual(str(i18n.tr("{text} {language}", text="a", language="b")), "a b")
+        self.assertEqual(str(i18n.tr_in("en", "{text} {language}", text="a", language="b")), "a b")
+
     def test_the_holes_are_the_same(self):
         for code in set(i18n.languages()) - {"en"}:
             for source, text in i18n.catalogue(code).items():
