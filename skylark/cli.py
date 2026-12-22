@@ -70,6 +70,12 @@ def _parser() -> argparse.ArgumentParser:
     change.add_argument("value")
 
     command("doctor", _doctor, "check what is missing").add_argument("--json", action="store_true")
+    install = command("install", _install, "install what is missing and start the service")
+    step = install.add_mutually_exclusive_group()
+    step.add_argument("--gpu", action="store_true", help="also Whisper on the graphics card")
+    step.add_argument("--system", action="store_true", help="only what needs root: packages, /dev/uinput")
+    step.add_argument("--links", action="store_true", help="only the links, after moving the repository")
+    command("uninstall", _uninstall, "remove the service and the links")
     fetch = command("fetch", _fetch, "download a voice or a Whisper model")
     fetch.add_argument("kind", choices=("voice", "whisper"))
     fetch.add_argument("name", nargs="?", help="list them when missing")
@@ -173,7 +179,9 @@ def _set(arguments: Arguments) -> None:
         config.write(arguments.name, _parse_setting(arguments.value, kind))
     except (KeyError, ValueError, TypeError) as error:
         name, expected = arguments.name, type(old).__name__
-        raise Failure(_tr("bad value for {name} ({kind}): {error}", name=name, kind=expected, error=error)) from error
+        raise Failure(
+            _tr("bad value for {name} ({kind}): {error}", name=name, kind=expected, error=error)
+        ) from error
     send({"cmd": "reload"})
 
 
@@ -191,13 +199,40 @@ def _parse_setting(text: str, kind: Any) -> Any:
     if kind in (str, int, float):
         return kind(text)
     value = json.loads(text)
-    return {str(name): str(item) for name, item in value.items()} if isinstance(value, dict) else [str(item) for item in value]
+    return (
+        {str(name): str(item) for name, item in value.items()}
+        if isinstance(value, dict)
+        else [str(item) for item in value]
+    )
 
 
 def _doctor(arguments: Arguments) -> int:
     from skylark.setup import doctor
 
     return doctor.report(as_json=arguments.json)
+
+
+def _install(arguments: Arguments) -> int:
+    from skylark import config
+    from skylark.setup import installer, links, system
+
+    config.load()
+    try:
+        if arguments.system:
+            system.prepare()
+        elif arguments.links:
+            links.create()
+        else:
+            return installer.install(with_gpu=arguments.gpu)
+    except (installer.MissingTool, subprocess.CalledProcessError) as error:
+        raise Failure(error) from error
+    return 0
+
+
+def _uninstall(_arguments: Arguments) -> None:
+    from skylark.setup import installer
+
+    installer.uninstall()
 
 
 def _fetch(arguments: Arguments) -> None:
@@ -227,7 +262,12 @@ def _mouse(arguments: Arguments) -> None:
             solaar.disconnect()
             return
         if not solaar.installed():
-            raise Failure(_tr("Solaar is not installed."))
+            raise Failure(
+                _tr(
+                    "Solaar is not installed. It is needed only for a Logitech mouse; "
+                    "a side button of any other can press a shortcut: System Settings → Mouse."
+                )
+            )
         if arguments.action == "connect":
             solaar.connect(arguments.device, arguments.button)
             return
@@ -281,7 +321,7 @@ def _not_running() -> Failure:
     return Failure(_tr("skylark is not running (systemctl --user start skylark)"))
 
 
-def _tr(text: str, **values: Any) -> str:
+def _tr(text: str, /, **values: Any) -> str:
     from skylark import config, i18n
 
     config.load()

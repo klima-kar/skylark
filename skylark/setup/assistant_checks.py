@@ -22,7 +22,7 @@ def assistant(config: Config) -> Iterator[Check]:
             "T3 Code",
             "warn",
             tr("No t3 command: dictation works, the assistant does not."),
-            tr("Install T3 Code (https://t3.codes), sign a provider in and run ./install.sh"),
+            tr("Install T3 Code (https://t3.codes), sign a provider in and run skylark install"),
         )
         return
     yield _project(command, Path(config.assistant_project).expanduser())
@@ -99,7 +99,7 @@ def _tools(provider: str, has_hooks: bool) -> Iterator[Check]:
             title,
             given_by_t3 or _starts_skylark(_CLAUDE_CODE_SETTINGS),
             problem=tr("Without them the assistant cannot speak or see the screen."),
-            fix="./install.sh",
+            fix="skylark install",
         )
         return
     yield judge(

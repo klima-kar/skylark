@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from skylark.daemon.background import in_thread
+from skylark.background import in_thread
 
 log = logging.getLogger("skylark")
 

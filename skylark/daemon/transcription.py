@@ -13,8 +13,8 @@ from typing import Any, Protocol
 import numpy as np
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from skylark.background import in_thread
 from skylark.daemon import clips
-from skylark.daemon.background import in_thread
 from skylark.daemon.feedback import Feedback
 from skylark.daemon.session import Mode, Session
 from skylark.daemon.text_output import TextOutput

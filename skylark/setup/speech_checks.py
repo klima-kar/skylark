@@ -14,7 +14,7 @@ def whisper(config: Config) -> Iterator[Check]:
         tr("Whisper on the processor"),
         python.exists(),
         problem=tr("Missing: {names}", names=python),
-        fix="./install.sh",
+        fix="skylark install",
     )
     yield judge(
         "core",
@@ -34,7 +34,11 @@ def voice(config: Config) -> Iterator[Check]:
     title = tr("The assistant's voice")
     if not Path(config.tts_python).expanduser().exists():
         yield Check(
-            "assistant", title, "warn", tr("Piper is missing: the assistant will only write."), "./install.sh"
+            "assistant",
+            title,
+            "warn",
+            tr("Piper is missing: the assistant will only write."),
+            "skylark install",
         )
         return
     yield judge(
@@ -71,7 +75,7 @@ def _graphics_card(config: Config, python: Path) -> Iterator[Check]:
             card=card or "NVIDIA",
             what=needed,
         ),
-        fix="./install.sh --gpu",
+        fix="skylark install --gpu",
         otherwise="warn",
     )
     if ready:

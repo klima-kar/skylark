@@ -9,8 +9,8 @@ from PyQt6.QtWidgets import QMenu
 
 from skylark import paths
 from skylark.assistant.turns import Turns
+from skylark.background import in_thread, launch
 from skylark.config import Config
-from skylark.daemon.background import in_thread, launch
 from skylark.daemon.dictation import Dictation
 from skylark.daemon.history import History
 from skylark.daemon.overview import Overview

@@ -23,7 +23,9 @@ def python_prose(text: str) -> list[int]:
     strings = [
         node.lineno
         for node in ast.walk(ast.parse(text))
-        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+        if isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
     ]
     return comments + strings
 
@@ -40,7 +42,11 @@ class NoComments(unittest.TestCase):
                 self.assertIsNone(QML_COMMENT.search(path.read_text()))
 
     def test_everything_else(self):
-        others = [*sources(".toml", ".rules", ".service", ".desktop"), ROOT / "install.sh", ROOT / "docker/whisper/Dockerfile"]
+        others = [
+            *sources(".toml", ".rules", ".service", ".desktop"),
+            ROOT / "install.sh",
+            ROOT / "docker/whisper/Dockerfile",
+        ]
         for path in others:
             with self.subTest(path.relative_to(ROOT)):
                 self.assertIsNone(HASH_COMMENT.search(SHEBANG.sub("", path.read_text())))

@@ -3,9 +3,9 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+from skylark.background import in_background
 from skylark.config import Config
 from skylark.desktop import browser
-from skylark.desktop.background import in_background
 from skylark.desktop.browser import Browser
 from skylark.desktop.errors import DeskError
 from skylark.desktop.pages import Pages

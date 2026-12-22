@@ -1,7 +1,7 @@
 import time
 from collections.abc import Callable
 
-from skylark.daemon.background import in_thread
+from skylark.background import in_thread
 from skylark.daemon.dictation import Dictation
 from skylark.daemon.feedback import Feedback
 from skylark.daemon.messages import Message, text

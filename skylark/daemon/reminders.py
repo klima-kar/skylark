@@ -6,8 +6,8 @@ from typing import Any
 
 from skylark import paths
 from skylark.assistant.later import Later
+from skylark.background import in_thread, launch
 from skylark.daemon import notifications
-from skylark.daemon.background import in_thread, launch
 from skylark.daemon.feedback import Feedback
 from skylark.daemon.messages import Message, Reply, failure, text
 from skylark.daemon.threads import Threads

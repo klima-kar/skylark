@@ -6,9 +6,9 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 
 from skylark import languages
+from skylark.background import in_background
 from skylark.brand import ICON, NAME
 from skylark.config import Config
-from skylark.desktop.background import in_background
 from skylark.desktop.errors import DeskError
 from skylark.desktop.pen import Pen
 from skylark.i18n import tr

@@ -11,7 +11,7 @@ from skylark.input import layout, solaar
 from skylark.setup import packages
 from skylark.setup.check import Check, judge, output_of
 
-_INSTALL_SYSTEM = "./install.sh --system"
+_INSTALL_SYSTEM = "skylark install --system"
 
 
 def session(_config: Config) -> Iterator[Check]:

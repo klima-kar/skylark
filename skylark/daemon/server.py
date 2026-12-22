@@ -4,7 +4,7 @@ import logging
 import socket
 
 from skylark import paths
-from skylark.daemon.background import in_thread
+from skylark.background import in_thread
 from skylark.daemon.messages import Handler, Message
 
 WAITING_CONNECTIONS = 8

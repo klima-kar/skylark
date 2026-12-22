@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from skylark.background import in_thread
 from skylark.brand import NAME
 from skylark.config import Config
 from skylark.i18n import tr
@@ -49,8 +50,8 @@ class Backend:
         self._stopping = threading.Event()
         IO_DIR.mkdir(parents=True, exist_ok=True)
         if shutil.which("podman"):
-            _in_background(_remove_container_of_a_crashed_daemon, "container-cleanup")
-        _in_background(self._watch, "backend-monitor")
+            in_thread(_remove_container_of_a_crashed_daemon, name="container-cleanup")
+        in_thread(self._watch, name="backend-monitor")
 
     def prepare(self) -> None:
         with self._lock:
@@ -86,7 +87,7 @@ class Backend:
             self._note = reason or self._note
             self._workers_changed.notify_all()
         log.info("unloading %s worker (%s)", device, reason or "not needed")
-        _in_background(worker.stop, f"stop-{device}")
+        in_thread(worker.stop, name=f"stop-{device}")
         self._on_change()
 
     def unload_all(self, reason: str = "") -> None:
@@ -265,7 +266,3 @@ def _failure(worker: Worker, error: object) -> str:
 
 def _remove_container_of_a_crashed_daemon() -> None:
     container.remove(grace_seconds=1)
-
-
-def _in_background(task: Callable[[], None], name: str) -> None:
-    threading.Thread(target=task, daemon=True, name=name).start()

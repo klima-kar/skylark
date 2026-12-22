@@ -2,9 +2,9 @@ import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from skylark.background import in_background
 from skylark.config import Config
 from skylark.desktop import screens
-from skylark.desktop.background import in_background
 from skylark.desktop.confirmation import Confirmation, Say
 from skylark.desktop.devices import virtual_keyboard, virtual_mouse
 from skylark.desktop.errors import DeskError

@@ -1,5 +1,4 @@
 import json
-import os
 import tempfile
 import tomllib
 from dataclasses import dataclass, field, fields
@@ -175,7 +174,9 @@ def load() -> tuple[Config, Problem | None]:
     config = Config(**known)
     i18n.use(config.ui_language)
     if stored:
-        return config, Problem(tr("unknown settings: {names}", names=", ".join(sorted(stored))), readable=True)
+        return config, Problem(
+            tr("unknown settings: {names}", names=", ".join(sorted(stored))), readable=True
+        )
     return config, None
 
 
@@ -203,13 +204,19 @@ def _entries(values: dict[str, Any]) -> str:
 
 
 def _key(name: str) -> str:
-    return name if name.isascii() and name.replace("_", "").isalnum() else json.dumps(name, ensure_ascii=False)
+    return name if name.isascii() and name.replace("_", "").isalnum() else _quoted(name)
+
+
+def _quoted(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def toml_value(value: Any) -> str:
     match value:
-        case bool() | str():
-            return json.dumps(value, ensure_ascii=False)
+        case bool():
+            return "true" if value else "false"
+        case str():
+            return _quoted(value)
         case float():
             return f"{value:g}"
         case int():
@@ -225,7 +232,9 @@ def toml_value(value: Any) -> str:
 def _replace(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".config-", delete=False) as draft:
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, prefix=".config-", delete=False
+    ) as draft:
         draft.write(text)
-    os.chmod(draft.name, mode)
-    os.replace(draft.name, path)
+    Path(draft.name).chmod(mode)
+    Path(draft.name).replace(path)

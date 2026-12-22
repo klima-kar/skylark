@@ -3,7 +3,7 @@ from threading import Lock
 
 from evdev import ecodes
 
-from skylark.desktop.background import in_background
+from skylark.background import in_background
 from skylark.desktop.devices import VirtualDevice
 from skylark.desktop.errors import DeskError
 from skylark.desktop.pen import Pen

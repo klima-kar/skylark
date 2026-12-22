@@ -1,11 +1,11 @@
 import time
 from urllib.parse import quote_plus, urlsplit
 
+from skylark.background import in_background
 from skylark.commands.done import Done
 from skylark.commands.host import Host
 from skylark.commands.window_commands import WindowCommands
 from skylark.config import SEARCH_ENGINES, Config
-from skylark.desktop.background import in_background
 from skylark.desktop.desk import Desk
 from skylark.desktop.windows import find_apps
 from skylark.i18n import tr

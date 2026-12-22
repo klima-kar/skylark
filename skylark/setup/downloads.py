@@ -34,7 +34,7 @@ def whisper(config: Config, name: str) -> Path:
         return installed
     python = Path(config.cpu_python).expanduser()
     if not python.exists():
-        raise OSError(tr("Whisper's environment is missing ({path}): run ./install.sh", path=python))
+        raise OSError(tr("Whisper's environment is missing ({path}): run skylark install", path=python))
     errors = _run_in(python, _DOWNLOAD_SNAPSHOT, MODELS[name].repository, str(config.models_path))
     installed = config.model_path(name)
     if errors is not None or installed is None:

@@ -57,7 +57,9 @@ def system_language() -> str:
 
 
 def _system_locale() -> str:
-    locale = next((os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), "")
+    locale = next(
+        (os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), ""
+    )
     if locale and not re.match(r"C\b|POSIX", locale):
         return os.environ.get("LANGUAGE", "").split(":")[0] or locale
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")

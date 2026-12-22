@@ -7,10 +7,10 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
 from skylark import config, paths
+from skylark.background import in_thread
 from skylark.brand import NAME
 from skylark.daemon.adaptations import adaptations, apply_shortcuts, warm_controls
 from skylark.daemon.assistant import Assistant
-from skylark.daemon.background import in_thread
 from skylark.daemon.chimes import Chimes
 from skylark.daemon.dictation import Dictation
 from skylark.daemon.equipment import Equipment

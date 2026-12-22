@@ -11,7 +11,7 @@ from itertools import islice
 from typing import Any, Self
 from urllib.parse import urlsplit
 
-from skylark.desktop.background import in_background
+from skylark.background import in_background
 from skylark.desktop.profiles import Page, Profile, every_profile
 from skylark.matching import Text, fold, score, words
 

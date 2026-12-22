@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 from evdev import AbsInfo, UInput, ecodes
 
-from skylark.desktop.background import in_background
+from skylark.background import in_background
 from skylark.desktop.errors import DeskError
 from skylark.desktop.screens import Bounds
 from skylark.i18n import tr

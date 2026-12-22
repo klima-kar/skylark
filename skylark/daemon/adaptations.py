@@ -1,5 +1,5 @@
+from skylark.background import in_thread
 from skylark.config import Config
-from skylark.daemon.background import in_thread
 from skylark.daemon.chimes import Chimes
 from skylark.daemon.settings_changes import Reaction
 from skylark.daemon.voice import VOICE_SETTINGS, Voice

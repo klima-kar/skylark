@@ -17,7 +17,7 @@ def request(message: Message, timeout: float = 2.0, connect_timeout: float | Non
             connection.settimeout(connect_timeout or timeout)
             connection.connect(str(paths.SOCKET))
             connection.settimeout(timeout)
-            connection.sendall((json.dumps(message, ensure_ascii=False) + "\n").encode())
+            connection.sendall((json.dumps(message) + "\n").encode())
             reply = json.loads(connection.makefile("rb").readline())
         except (FileNotFoundError, ConnectionRefusedError) as error:
             raise Unreachable("skylark daemon is not running") from error

@@ -1,8 +1,8 @@
 import subprocess
 from collections.abc import Mapping
 
+from skylark.background import launch
 from skylark.brand import ICON, NAME
-from skylark.daemon.background import launch
 
 EXPIRY_GRACE_SECONDS = 0.5
 

@@ -1,6 +1,4 @@
 __pycache__/
 *.pyc
-# Personal: your settings and what the assistant should know about you (start from the *.example files)
-/config.toml
 /assistant/CLAUDE.local.md
 /assistant/MEMORY.local.md

@@ -3,9 +3,9 @@ import time
 from collections.abc import Callable
 
 from skylark.assistant.turns import Turns
+from skylark.background import in_thread
 from skylark.commands.runner import Done, Runner
 from skylark.config import Config
-from skylark.daemon.background import in_thread
 from skylark.daemon.conversation import Conversation
 from skylark.daemon.feedback import Feedback
 from skylark.daemon.notes import Deeds

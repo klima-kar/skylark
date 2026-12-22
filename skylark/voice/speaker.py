@@ -105,6 +105,7 @@ class Speaker:
         except (OSError, ValueError) as error:
             if self._worker:
                 self._worker.kill()
+                self._worker = None
             reply = {"error": str(error)}
         self._finished(on_change)
         return self._judge(reply)

@@ -2,8 +2,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from skylark import config
+from skylark.background import in_thread
 from skylark.config import Config
-from skylark.daemon.background import in_thread
 from skylark.i18n import into, tr_in
 from skylark.voice.speaker import Speaker
 

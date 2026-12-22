@@ -3,10 +3,10 @@ import time
 from collections.abc import Callable
 
 from skylark.assistant.turns import Turn, Turns, wants_answer
+from skylark.background import in_thread
 from skylark.brand import NAME
 from skylark.config import Config
 from skylark.daemon import notifications
-from skylark.daemon.background import in_thread
 from skylark.daemon.feedback import Feedback
 from skylark.daemon.notes import Deeds, screen_note, voice_note
 from skylark.daemon.replies import Replies

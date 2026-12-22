@@ -6,10 +6,10 @@ from functools import partial
 import numpy as np
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from skylark.background import in_thread
 from skylark.brand import NAME
 from skylark.config import Config
 from skylark.daemon import clips
-from skylark.daemon.background import in_thread
 from skylark.daemon.feedback import Feedback
 from skylark.daemon.listening import Listening
 from skylark.daemon.session import Mode, Session

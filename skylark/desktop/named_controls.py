@@ -1,9 +1,9 @@
 import logging
 import time
 
+from skylark.background import in_background
 from skylark.desktop import targets
 from skylark.desktop.accessibility import Control, Controls
-from skylark.desktop.background import in_background
 from skylark.desktop.desk import Desk
 from skylark.desktop.errors import Ambiguous, Refused
 from skylark.desktop.geometry import center
