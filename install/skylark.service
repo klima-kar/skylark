@@ -1,0 +1,14 @@
+[Unit]
+Description=Skylark (skylark): voice dictation and assistant
+PartOf=graphical-session.target
+After=graphical-session.target plasma-plasmashell.service
+
+[Service]
+ExecStart=%h/.local/bin/skylark daemon
+Restart=on-failure
+RestartSec=3
+# The GPU model runs in a podman container; stop it with the daemon.
+ExecStopPost=-/usr/bin/podman rm -f -t 2 skylark-gpu
+
+[Install]
+WantedBy=graphical-session.target

@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from dyktafon import gate, quick  # noqa: E402
+from skylark.desktop import safety as gate  # noqa: E402
+from skylark.commands import parser as quick  # noqa: E402
 
 CASES = {
     "Stop.": {"do": "stop"}, "Przestań mówić": {"do": "stop"}, "Dobra, wystarczy.": {"do": "stop"},

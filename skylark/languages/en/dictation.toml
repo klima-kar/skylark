@@ -1,0 +1,3 @@
+style = "Dictated text with correct punctuation and capitalization."
+command_style = "A command for the voice assistant."
+command_words = ["open", "scroll down", "move the window", "click", "screenshot", "Firefox", "Chrome", "YouTube", "yes", "no"]

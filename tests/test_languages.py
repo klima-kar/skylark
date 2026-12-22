@@ -11,7 +11,16 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from dyktafon import brand, config, fetch, i18n, layout, quick, shortcuts, turns, typer  # noqa: E402
+from skylark import languages
+from skylark import brand  # noqa: E402
+from skylark import config  # noqa: E402
+from skylark.setup import downloads as fetch  # noqa: E402
+from skylark import i18n  # noqa: E402
+from skylark.input import layout  # noqa: E402
+from skylark.commands import parser as quick  # noqa: E402
+from skylark.input import shortcuts  # noqa: E402
+from skylark.assistant import turns  # noqa: E402
+from skylark.input import typer  # noqa: E402
 
 CODE = Path(config.__file__).parent
 POLISH = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
@@ -39,8 +48,8 @@ class Catalogues(unittest.TestCase):
 
     def test_complete_and_without_leftovers(self):
         used = {s for found in self.files.values() for s, _ in found}
-        for code in set(i18n.languages()) - {"en"}:
-            words = i18n.catalogue(code)
+        for code in set(languages.available()) - {"en"}:
+            words = languages.messages(code)
             with self.subTest(code):
                 for path, found in self.files.items():
                     missing = [s for s, told in found if told and re.search(r"[A-Za-z]{2}", HOLE.sub("", s)) and s not in words]
@@ -49,16 +58,16 @@ class Catalogues(unittest.TestCase):
 
     def test_tables_given_to_tr(self):
         tables = [brand.TAGLINE, *shortcuts.ACTIONS.values(), *turns._STEPS.values()]
-        for code in set(i18n.languages()) - {"en"}:
-            self.assertEqual([s for s in tables if s not in i18n.catalogue(code)], [])
+        for code in set(languages.available()) - {"en"}:
+            self.assertEqual([s for s in tables if s not in languages.messages(code)], [])
 
     def test_a_value_may_have_any_name(self):
         self.assertEqual(str(i18n.tr("{text} {language}", text="a", language="b")), "a b")
         self.assertEqual(str(i18n.tr_in("en", "{text} {language}", text="a", language="b")), "a b")
 
     def test_the_holes_are_the_same(self):
-        for code in set(i18n.languages()) - {"en"}:
-            for source, text in i18n.catalogue(code).items():
+        for code in set(languages.available()) - {"en"}:
+            for source, text in languages.messages(code).items():
                 with self.subTest(source):
                     self.assertEqual(sorted(HOLE.findall(source)), sorted(HOLE.findall(text)))
 
@@ -77,7 +86,7 @@ class System(unittest.TestCase):
                 (Path(tmp) / "plasma-localerc").write_text(f"[Formats]\nLANG={plasma}\n")
             with mock.patch.dict(os.environ, {**env, "XDG_CONFIG_HOME": tmp}, clear=True), \
                     mock.patch.object(i18n, "_setting", lambda p, k, real=i18n._setting: real(p, k) if tmp in str(p) else ""):
-                return i18n.system()
+                return i18n.system_language()
 
     def test_polish_only_on_a_polish_system(self):
         for env, want in (({"LANG": "pl_PL.UTF-8"}, "pl"), ({"LANG": "en_US.UTF-8"}, "en"), ({"LANG": "de_DE.UTF-8"}, "en"), ({}, "en"),
@@ -104,7 +113,7 @@ class ByLanguage(unittest.TestCase):
         self.assertEqual((c.style, c.voice, c.voice_language), ("Mój styl.", "en_GB-alba-medium", "en"))
 
     def test_every_language_with_texts_has_a_voice_and_hints(self):
-        for code in i18n.languages():
+        for code in languages.available():
             self.assertTrue(config.default_voice(code).startswith(code))
             self.assertIn(code, config.STYLE)
             self.assertIn(code, config.COMMAND_WORDS)

@@ -10,7 +10,13 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from dyktafon import config, gpu, i18n, shortcuts, t3, turns  # noqa: E402
+from skylark import paths
+from skylark import config  # noqa: E402
+from skylark.speech import gpu  # noqa: E402
+from skylark import i18n  # noqa: E402
+from skylark.input import shortcuts  # noqa: E402
+from skylark.assistant import t3  # noqa: E402
+from skylark.assistant import turns  # noqa: E402
 
 FILE = """# top
 language = "pl"  # spoken
@@ -53,7 +59,7 @@ class Write(unittest.TestCase):
         self.assertEqual(self.data(), before | {"tts_speed": 1.25})
         for comment in ("# top", "# about speed", "# My pages.", "# kept"):
             self.assertIn(comment, self.real.read_text())
-        self.assertTrue(config.CONFIG_FILE.is_symlink())
+        self.assertTrue(paths.CONFIG_FILE.is_symlink())
 
     def test_replaces_a_list_over_several_lines(self):
         config.write("vocabulary", ['z "q"', "ż]"])

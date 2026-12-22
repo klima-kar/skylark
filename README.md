@@ -10,7 +10,7 @@ Whisper runs locally, on the graphics card or the processor. The assistant works
 within the subscription you already have (Claude, Codex and other providers), without API keys.
 
 **To install it, give your agent [INSTALL.md](INSTALL.md).** It needs Fedora with KDE Plasma 6 on Wayland. Skylark is the
-program's name; the command, the service and the folders are called `dyktafon`. [Po polsku](README.pl.md).
+program's name; the command, the service and the folders are called `skylark`. [Po polsku](README.pl.md).
 
 ## Languages
 
@@ -22,7 +22,7 @@ program's name; the command, the service and the folders are called `dyktafon`. 
   German, Ukrainian, Czech, Spanish and French. A voice you pick yourself stays until you change the language you speak.
 - **Simple commands** (below) are understood in English and Polish. In other languages the assistant does the same, a
   few seconds slower.
-- **A new translation** is one file: copy `dyktafon/locale/pl.json` to `<code>.json`, translate the right-hand sides and set
+- **A new translation** is one file: copy `skylark/locale/pl.json` to `<code>.json`, translate the right-hand sides and set
   `"language"` to the language's own name. It shows up in the settings by itself.
 
 ## How it works
@@ -45,7 +45,7 @@ shortcut ─ KDE (KGlobalAccel) ─ daemon (tray)
   phrase has at least ~1 s of speech and gets the earlier ones as context. Only on the GPU (`stream = "gpu"`): on the CPU one
   pass takes ~4 s, so there the text comes after you let go.
 - **Recordings are not kept.** To tune the models on your own voice, `keep_clips = 40` leaves the last 40 in
-  `~/.local/state/dyktafon/clips/`; `history.jsonl` names the file of each.
+  `~/.local/state/skylark/clips/`; `history.jsonl` names the file of each.
 - **It frees the memory** after `idle_unload_minutes` (30) without dictation; 0 = never.
 - **Against made-up text:** voice detection skips recordings without speech, and a list of known phrases drops "Thanks for
   watching" and the like.
@@ -66,18 +66,18 @@ In Polish large-v3 is clearly more accurate than turbo.
 - **Continue** (`shortcut_continue`): the last one (blue icon, two notes): "do X", and a
   moment later "now the second step".
 
-The text is not typed then. It goes to a project in T3 Code (the folder `asystent/` of this repo, `assistant_project`):
+The text is not typed then. It goes to a project in T3 Code (the folder `assistant/` of this repo, `assistant_project`):
 
 - **Provider and model:** any that is switched on in T3 Code; pick it in the settings (Assistant). The default is Claude
   Sonnet 5.6 with low effort. Claude has hooks, so "stop" and corrections work in the middle of a step, and dangerous shell
   commands wait for your yes. With the others "stop" arrives at their next desktop tool, and only their own permissions
   watch the shell.
-- **What it does** (`asystent/CLAUDE.md`): simple things itself, harder ones through a stronger subagent. Work for a project
+- **What it does** (`assistant/CLAUDE.md`): simple things itself, harder ones through a stronger subagent. Work for a project
   goes to a thread of that project, new or already running, and its own thread is then settled.
 - **Hints for Whisper of its own:** commands are short and without context, so they have `assistant_prompt` and
   `assistant_vocabulary`. The names from `[places]` are added by themselves.
 - **Other machines** have to be linked in T3 (`t3 environment link`).
-- **Without speaking:** `dyktafon ask "text"` (new) and `dyktafon ask -c "text"` (continue).
+- **Without speaking:** `skylark ask "text"` (new) and `skylark ask -c "text"` (continue).
 
 ### Commands without a model
 
@@ -104,7 +104,7 @@ sentence counts; a longer or uncertain one (no such window, several applications
 
 ### Stopping and correcting
 
-- **"Stop"** or **Esc twice**: it falls silent, stops clicking and typing, and the turn ends at the next step. `dyktafon stop`
+- **"Stop"** or **Esc twice**: it falls silent, stops clicking and typing, and the turn ends at the next step. `skylark stop`
   and the tray menu do the same.
 - **Shift + the button while it works** corrects the running command ("not this one, the other"): the assistant gets your
   words before its next step.
@@ -124,9 +124,9 @@ characters. A question is always answered aloud: if the assistant only writes th
 
 ### Memory, routines and notifications
 
-- **Memory:** "remember that…" adds a sentence to `asystent/MEMORY.local.md` (not in git). Every new conversation reads it.
+- **Memory:** "remember that…" adds a sentence to `assistant/MEMORY.local.md` (not in git). Every new conversation reads it.
 - **Routines:** "remember this as my morning setup" keeps the steps or the window layout, and "morning setup" plays it.
-  They are in `~/.config/dyktafon/routines.json`.
+  They are in `~/.config/skylark/routines.json`.
 - **Reminders** survive a restart. They are spoken, and shown on the pill and in a notification.
 - **Threads:** after sending work to a project, Skylark watches that thread and says when it finished, failed or waits for
   you. While you dictate or the screen is locked it holds this back. Only for threads on this computer.
@@ -150,7 +150,7 @@ characters. A question is always answered aloud: if the assistant only writes th
   ask as well.
 - **On a locked screen** it doesn't click, type or take pictures.
 - **"The assistant sees the screen"** in the tray turns the pictures off (`screen_share`). They are in
-  `$XDG_RUNTIME_DIR/dyktafon/`, the last 12, until you log out. A picture the assistant looks at goes to the model like any message.
+  `$XDG_RUNTIME_DIR/skylark/`, the last 12, until you log out. A picture the assistant looks at goes to the model like any message.
 
 ## The tray icon
 
@@ -172,9 +172,9 @@ last one again, stopping the assistant, repeating its answer, freeing the memory
 
 ## Settings
 
-"Settings…" in the tray, "Skylark" in the application menu, or `dyktafon settings`. A change works at once and is written to
+"Settings…" in the tray, "Skylark" in the application menu, or `skylark settings`. A change works at once and is written to
 `config.toml`, with your comments kept. All settings with comments: [config.example.toml](config.example.toml). After an edit
-by hand: `dyktafon reload`. Names and terms Whisper should spell your way go into `vocabulary`; in our tests it helped more
+by hand: `skylark reload`. Names and terms Whisper should spell your way go into `vocabulary`; in our tests it helped more
 than `hotwords`.
 
 Your own names for pages win over bookmarks:
@@ -184,25 +184,25 @@ Your own names for pages win over bookmarks:
 "Home Assistant" = "http://homeassistant.local:8123/"
 ```
 
-**Your files stay out of git:** `config.toml`, `asystent/MEMORY.local.md` and `asystent/CLAUDE.local.md`. In the last one,
+**Your files stay out of git:** `config.toml`, `assistant/MEMORY.local.md` and `assistant/CLAUDE.local.md`. In the last one,
 describe yourself to the assistant: language, monitors, projects and machines in T3, names Whisper gets wrong.
 
 ## Commands
 
 ```
-dyktafon status                  # what it is doing; --json for details
-dyktafon transcribe file.wav     # transcribe a file without typing (--assistant: as a command)
-dyktafon settings                # the settings window
-dyktafon doctor                  # what is missing and how to fix it (--json; exit code 1 = something is broken)
-dyktafon get KEY | set KEY VALUE # one setting, at once
-dyktafon fetch voice|whisper [NAME]   # download a voice or a model (no name: the list)
-dyktafon mouse                   # optional: a Logitech button through Solaar
-dyktafon toggle | cancel         # start/stop, cancel
-dyktafon stop                    # stop the assistant: speech, clicking and its turn
-dyktafon load gpu|cpu / unload   # load / free the model
-dyktafon pause | reload | quit
-systemctl --user restart dyktafon
-journalctl --user -u dyktafon -f # the log (also ~/.local/state/dyktafon/dyktafon.log)
+skylark status                  # what it is doing; --json for details
+skylark transcribe file.wav     # transcribe a file without typing (--assistant: as a command)
+skylark settings                # the settings window
+skylark doctor                  # what is missing and how to fix it (--json; exit code 1 = something is broken)
+skylark get KEY | set KEY VALUE # one setting, at once
+skylark fetch voice|whisper [NAME]   # download a voice or a model (no name: the list)
+skylark mouse                   # optional: a Logitech button through Solaar
+skylark toggle | cancel         # start/stop, cancel
+skylark stop                    # stop the assistant: speech, clicking and its turn
+skylark load gpu|cpu / unload   # load / free the model
+skylark pause | reload | quit
+systemctl --user restart skylark
+journalctl --user -u skylark -f # the log (also ~/.local/state/skylark/skylark.log)
 ```
 
 ## Installation
@@ -228,7 +228,7 @@ None of this is installed or set up unless you ask for it.
 
 - **A mouse button.** On any mouse: System Settings → Mouse lets a side button press one of the shortcuts.
 - **A Logitech mouse with [Solaar](https://github.com/pwr-Solaar/Solaar).** If you have Solaar, settings → Dictation can hand
-  one button over to Skylark (or `dyktafon mouse`, which lists the buttons, and `dyktafon mouse connect MOUSE BUTTON`). One
+  one button over to Skylark (or `skylark mouse`, which lists the buttons, and `skylark mouse connect MOUSE BUTTON`). One
   button is then enough for everything: alone it dictates, with **Ctrl** it starts a command and with **Shift** it continues
   one (`assistant_new_key`, `assistant_continue_key`). Your own Solaar rules stay, the old file is kept as `rules.yaml.bak`,
   and "Disconnect" gives the button back. It works while Solaar runs. Ctrl and Shift are read from the keyboard
@@ -243,23 +243,23 @@ Everything written by hand is in this repo; outside are only links to it and thi
 
 | in the repo | what |
 |---|---|
-| `dyktafon/daemon.py`, `backend.py`, `gpu.py`, `worker.py`, `audio.py`, `shortcuts.py`, `mouse.py`, `keys.py`, `typer.py`, `layout.py` | the daemon: tray and sessions, Whisper on GPU/CPU, recording, shortcuts, the optional Logitech button, typing in the current keyboard layout |
+| `skylark/daemon.py`, `backend.py`, `gpu.py`, `worker.py`, `audio.py`, `shortcuts.py`, `mouse.py`, `keys.py`, `typer.py`, `layout.py` | the daemon: tray and sessions, Whisper on GPU/CPU, recording, shortcuts, the optional Logitech button, typing in the current keyboard layout |
 | `quick.py`, `local.py`, `match.py`, `later.py`, `hud.py` | commands without a model, reminders, routines and watched threads, the pill |
 | `desk.py`, `hands.py`, `a11y.py`, `gate.py`, `kwin.py`, `windows.py`, `browser.py`, `overlay.py` | the assistant's eyes, pen and hands, and what needs a yes |
 | `mcp_server.py`, `hook.py`, `turns.py`, `t3.py` | the way between the assistant and the daemon |
 | `tts.py`, `tts_worker.py`, `fetch.py`, `doctor.py`, `config.py`, `i18n.py` + `locale/`, `brand.py`, `icons.py` | voice, downloads, checks, settings, translations, name and logo |
-| `dyktafon/settings/` | the settings window (`window.py` + `qml/`) |
-| `asystent/` | the assistant's project: instructions (`CLAUDE.md`, `AGENTS.md` → the same) and permissions |
+| `skylark/settings/` | the settings window (`window.py` + `qml/`) |
+| `assistant/` | the assistant's project: instructions (`CLAUDE.md`, `AGENTS.md` → the same) and permissions |
 | `install/`, `docker/whisper/`, `install.sh` | the service, the menu entry, rules, requirements, the GPU image |
 | `tests/` | `python3 -m unittest discover -s tests` |
 
 | in the system | what |
 |---|---|
-| `~/.local/bin/dyktafon`, `~/.config/systemd/user/dyktafon.service`, `~/.local/share/applications/dyktafon.desktop`, `~/.local/share/icons/…/dyktafon.svg`, `~/.config/dyktafon/config.toml` | links into the repo |
-| `~/.local/share/dyktafon/` | `venv` (Whisper), `tts/` (Piper and voices) |
-| `~/.cache/dyktafon/models` | Whisper's models (`models_dir`) |
-| `~/.local/state/dyktafon/` | history, recordings, logs, the last conversation, reminders |
-| `$XDG_RUNTIME_DIR/dyktafon/` | the control socket and the pictures of the screen |
+| `~/.local/bin/skylark`, `~/.config/systemd/user/skylark.service`, `~/.local/share/applications/skylark.desktop`, `~/.local/share/icons/…/skylark.svg`, `~/.config/skylark/config.toml` | links into the repo |
+| `~/.local/share/skylark/` | `venv` (Whisper), `tts/` (Piper and voices) |
+| `~/.cache/skylark/models` | Whisper's models (`models_dir`) |
+| `~/.local/state/skylark/` | history, recordings, logs, the last conversation, reminders |
+| `$XDG_RUNTIME_DIR/skylark/` | the control socket and the pictures of the screen |
 | `~/.claude.json` | the MCP server's registration for Claude Code (`claude mcp add`, local scope) |
 
 ## Limits

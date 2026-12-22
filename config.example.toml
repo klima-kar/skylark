@@ -1,8 +1,8 @@
-# Skylark (dyktafon): hold a key or a mouse button, speak, let go; the text is typed at the cursor.
-# `dyktafon settings` changes all this in a window and `dyktafon set KEY VALUE` one line at once; after an
-# edit by hand: `dyktafon reload`.
+# Skylark (skylark): hold a key or a mouse button, speak, let go; the text is typed at the cursor.
+# `skylark settings` changes all this in a window and `skylark set KEY VALUE` one line at once; after an
+# edit by hand: `skylark reload`.
 
-# The language of the program itself: "auto" (the system's, if there is a translation in dyktafon/locale;
+# The language of the program itself: "auto" (the system's, if there is a translation in skylark/locale;
 # else English), "en" or "pl"
 ui_language = "auto"
 
@@ -38,11 +38,11 @@ idle_unload_minutes = 30
 gpu_reserve_gb = 1.5
 
 # Whisper's models (Hugging Face cache layout; install.sh downloads them here)
-models_dir = "~/.cache/dyktafon/models"
+models_dir = "~/.cache/skylark/models"
 # How to reach the graphics card: "auto", "podman" (AMD, the image below) or "venv" (NVIDIA, CUDA in the
 # CPU's environment). `./install.sh --gpu` sets up either; without it Whisper runs on the CPU.
 gpu_runtime = "auto"
-image = "localhost/dyktafon-whisper"
+image = "localhost/skylark-whisper"
 # A lock file other GPU jobs hold (flock) while they run: dictation then leaves the GPU. "" = none
 gpu_lock = ""
 
@@ -65,14 +65,14 @@ beam_size = 1
 stream = "gpu"
 phrase_pause_ms = 320
 
-# Keep the last recordings of your voice (WAV in ~/.local/state/dyktafon/clips) to tune models; 0 = none
+# Keep the last recordings of your voice (WAV in ~/.local/state/skylark/clips) to tune models; 0 = none
 keep_clips = 0
 
 # The assistant: what you say with its shortcut starts a thread in the T3 Code voice-assistant project instead of
 # being typed. A notification gives assistant_confirm_seconds to cancel (0 = send at once).
 assistant_enabled = true
-# The assistant's project in T3 Code; by default asystent/ in the dyktafon repo
-# assistant_project = "~/Code/dyktafon/asystent"
+# The assistant's project in T3 Code; by default assistant/ in the skylark repo
+# assistant_project = "~/Code/skylark/asystent"
 # The t3 command; "" = found by itself (PATH, ~/.local/bin, ~/.t3/bin)
 t3_cli = ""
 # Who thinks: any provider that is switched on in T3 Code, its model and options (the settings window
@@ -81,7 +81,7 @@ assistant_provider = "claudeAgent"
 assistant_model = "claude-sonnet-5-6"
 assistant_options = ["effort=low"]
 assistant_confirm_seconds = 0
-# Only with a Logitech button connected through Solaar (`dyktafon mouse`), which dictates without them: the keys held
+# Only with a Logitech button connected through Solaar (`skylark mouse`), which dictates without them: the keys held
 # with it for a new thread and to continue the last one, "ctrl", "shift" or "alt".
 assistant_new_key = "ctrl"
 assistant_continue_key = "shift"
@@ -116,7 +116,7 @@ tts_enabled = true
 # "needed" = it speaks when you would miss something otherwise (an answer, a failure, a question); "always" = after
 # every command that went to it
 speak_replies = "needed"
-# The voice: a name from `dyktafon fetch voice` or the path of a Piper .onnx file. "" = the voice of the
+# The voice: a name from `skylark fetch voice` or the path of a Piper .onnx file. "" = the voice of the
 # language you speak
 tts_voice = ""
 tts_speed = 1.0

@@ -10,7 +10,7 @@ Whisper działa lokalnie, na karcie graficznej albo procesorze. Asystent działa
 w ramach subskrypcji, którą już masz (Claude, Codex i inni dostawcy), bez kluczy API.
 
 **Instalacja: daj swojemu agentowi [INSTALL.md](INSTALL.md).** Wymaga Fedory z KDE Plasma 6 na Waylandzie.
-Skylark to nazwa programu; polecenie, usługa i foldery nazywają się `dyktafon`. [In English](README.md).
+Skylark to nazwa programu; polecenie, usługa i foldery nazywają się `skylark`. [In English](README.md).
 
 ## Języki
 
@@ -21,7 +21,7 @@ Skylark to nazwa programu; polecenie, usługa i foldery nazywają się `dyktafon
 - **Głos asystenta** idzie za językiem, w którym mówisz: po polsku Justyna, po angielsku Lessac, są też głosy niemiecki,
   ukraiński, czeski, hiszpański i francuski. Głos wybrany przez Ciebie zostaje, dopóki nie zmienisz języka, w którym mówisz.
 - **Proste polecenia** (niżej) działają po polsku i po angielsku. W innych językach robi to samo asystent, kilka sekund wolniej.
-- **Nowe tłumaczenie** to jeden plik: skopiuj `dyktafon/locale/pl.json` jako `<kod>.json`, przetłumacz prawe strony i wpisz
+- **Nowe tłumaczenie** to jeden plik: skopiuj `skylark/locale/pl.json` jako `<kod>.json`, przetłumacz prawe strony i wpisz
   w `"language"` własną nazwę języka. Pojawi się w ustawieniach samo.
 
 ## Jak to działa
@@ -48,7 +48,7 @@ skrót ─ KDE (KGlobalAccel) ─ demon (tray)
   dostaje poprzednie jako kontekst (pisownia, wielkie litery). Działa tylko na GPU
   (`stream = "gpu"`); na CPU jedno przejście trwa ~4 s, więc tam tekst przychodzi po puszczeniu.
 - **Nagrania nie zostają.** Do strojenia modeli na własnym głosie `keep_clips = 40` zostawia ostatnie 40 w
-  `~/.local/state/dyktafon/clips/`; historia w `history.jsonl` wskazuje plik każdego.
+  `~/.local/state/skylark/clips/`; historia w `history.jsonl` wskazuje plik każdego.
 - **Zwalnia się po `idle_unload_minutes`** (domyślnie 30) bez dyktowania; 0 = nigdy.
 - **Przeciw zmyślaniu:** VAD pomija nagrania bez mowy, a lista znanych fraz odrzuca
   „Dziękuję za oglądanie” i podobne.
@@ -68,9 +68,9 @@ wyraźnie dokładniejszy od turbo.
 - **Nowe polecenie** (`shortcut_new`): nowy wątek asystenta (ikona turkusowa, trzy nuty).
 - **Ciąg dalszy** (`shortcut_continue`): ostatni wątek (ikona niebieska, dwie
   nuty), np. „zrób X”, a chwilę później „teraz drugi krok”. Id ostatniego wątku:
-  `~/.local/state/dyktafon/assistant.json`.
+  `~/.local/state/skylark/assistant.json`.
 
-Tekst się wtedy nie wpisuje, tylko idzie do projektu T3 **Asystent głosowy** (folder `asystent/` w tym repo,
+Tekst się wtedy nie wpisuje, tylko idzie do projektu T3 **Asystent głosowy** (folder `assistant/` w tym repo,
 ustawienie `assistant_project`):
 
 - **Dostawca i model:** każdy, który masz włączony w T3 Code; wybierasz w oknie ustawień (Asystent) albo przez
@@ -82,7 +82,7 @@ ustawienie `assistant_project`):
 - **Potwierdzenie:** po puszczeniu przycisku powiadomienie daje `assistant_confirm_seconds`
   (domyślnie 0 = bez czekania) na „Anuluj” albo „Wyślij teraz”, potem wątek startuje
   (`t3 thread start`).
-- **Co robi asystent** (`asystent/CLAUDE.md`):
+- **Co robi asystent** (`assistant/CLAUDE.md`):
   - zakłada wątek w odpowiednim projekcie i środowisku (`t3_thread_launch`)
     albo przekazuje informację wątkowi, który już nad tym pracuje (`t3_thread_send`),
   - potem settle'uje swój wątek (`t3_thread_organize`), żeby nie zaśmiecał paska bocznego,
@@ -90,12 +90,12 @@ ustawienie `assistant_project`):
 - **Osobne podpowiedzi dla Whispera.** Polecenia są krótkie i bez kontekstu, więc mają własne
   `assistant_prompt` i `assistant_vocabulary` (np. „przescrolluj”, „CLI”). Nazwy z `[places]` dochodzą same.
 - **Inne maszyny** muszą być połączone w T3 (`t3 environment link`).
-- **Bez mówienia:** `dyktafon ask "tekst"` (nowy wątek) i `dyktafon ask -c "tekst"` (ciąg
+- **Bez mówienia:** `skylark ask "tekst"` (nowy wątek) i `skylark ask -c "tekst"` (ciąg
   dalszy) wysyłają tekst tą samą drogą, np. pod skrót klawiszowy.
 
 ### Polecenia bez modelu
 
-Proste polecenia dyktafon rozumie i wykonuje sam, w ułamku sekundy po puszczeniu skrótu. Liczy się tylko całe, proste zdanie. Dłuższe albo niepewne (nie ma takiego okna, pasuje kilka
+Proste polecenia skylark rozumie i wykonuje sam, w ułamku sekundy po puszczeniu skrótu. Liczy się tylko całe, proste zdanie. Dłuższe albo niepewne (nie ma takiego okna, pasuje kilka
 aplikacji) idzie do asystenta.
 
 | | przykłady |
@@ -112,14 +112,14 @@ aplikacji) idzie do asystenta.
 | przerwanie | „stop”, „wystarczy”, „anuluj” |
 
 - **Klikanie po nazwie** czyta przyciski, linki i pola z drzewa dostępności (AT-SPI), więc trafia dokładnie i nie
-  potrzebuje zrzutu ekranu. Dyktafon włącza dostępność w sesji; **Firefoksa i Chrome trzeba potem raz uruchomić
+  potrzebuje zrzutu ekranu. Skylark włącza dostępność w sesji; **Firefoksa i Chrome trzeba potem raz uruchomić
   ponownie**. Gry i część aplikacji przycisków nie opisują: wtedy asystent klika po współrzędnych.
 - `quick_commands = false` wysyła wszystko do asystenta, `accessibility = false` wyłącza czytanie przycisków.
 
 ### Przerywanie i poprawianie
 
 - **„Stop”** albo **dwa razy Esc**: milknie, przestaje klikać i pisać, a tura asystenta kończy się na następnym
-  kroku. To samo robią `dyktafon stop` i „Przerwij asystenta” w trayu.
+  kroku. To samo robią `skylark stop` i „Przerwij asystenta” w trayu.
 - **Shift + przycisk w trakcie pracy** poprawia trwające polecenie („nie ten, drugi”): asystent dostaje Twoje słowa
   przed następnym krokiem.
 - **Ruszysz myszą**, a przerywa klikanie i oddaje Ci ster.
@@ -130,8 +130,8 @@ Pasek u góry ekranu pokazuje, co usłyszał, co właśnie robi i czym się sko�
 
 **Na głos mówi tylko wtedy, gdy sam uzna to za potrzebne** (narzędzie `speak`): odpowiada na pytanie, coś się nie
 udało, potrzebuje decyzji albo wyniku nie widać. „Zrób pełny ekran” wykonuje w ciszy. Bez wyraźnej prośby
-(„przeczytaj”, „wytłumacz”) wypowiedź ma najwyżej 200 znaków; dłuższej dyktafon nie przyjmie. Na zadane pytanie
-odpowiedź usłyszysz zawsze: gdy asystent tylko ją napisze, dyktafon przeczyta pierwszy akapit.
+(„przeczytaj”, „wytłumacz”) wypowiedź ma najwyżej 200 znaków; dłuższej skylark nie przyjmie. Na zadane pytanie
+odpowiedź usłyszysz zawsze: gdy asystent tylko ją napisze, skylark przeczyta pierwszy akapit.
 
 - Czyta Piper na CPU, domyślnie głosem Twojego języka, w ok. 30 ms. Linki, ścieżki, identyfikatory i markdown są pomijane.
 - Naciśnięcie przycisku albo skrótu przerywa czytanie.
@@ -140,11 +140,11 @@ odpowiedź usłyszysz zawsze: gdy asystent tylko ją napisze, dyktafon przeczyta
 
 ### Pamięć, zestawy i powiadomienia
 
-- **Pamięć:** „zapamiętaj, że…” dopisuje zdanie do `asystent/MEMORY.local.md` (poza gitem). Czyta je każdy nowy wątek.
+- **Pamięć:** „zapamiętaj, że…” dopisuje zdanie do `assistant/MEMORY.local.md` (poza gitem). Czyta je każdy nowy wątek.
 - **Zestawy:** „zapamiętaj to jako poranny zestaw” zachowuje kroki albo układ okien, a „poranny zestaw” go odtwarza.
-  Leżą w `~/.config/dyktafon/routines.json`.
+  Leżą w `~/.config/skylark/routines.json`.
 - **Przypomnienia** przeżywają restart. Mówi je na głos i pokazuje na pasku oraz w powiadomieniu.
-- **Wątki:** po wysłaniu pracy do projektu dyktafon pilnuje tego wątku i mówi, kiedy skończył, padł albo czeka na
+- **Wątki:** po wysłaniu pracy do projektu skylark pilnuje tego wątku i mówi, kiedy skończył, padł albo czeka na
   Twoją odpowiedź. Gdy dyktujesz albo ekran jest zablokowany, czeka z tym. Działa dla wątków na tym komputerze.
 
 ### Oczy, rysowanie i ręce asystenta
@@ -161,7 +161,7 @@ subagentowi, tak samo sprawę, która dwa razy mu nie wyszła albo o którą pro
 - **Steruje oknami i aplikacjami.** „Daj Steam na lewy ekran”, „zmaksymalizuj”, „pokaż Signala”,
   „otwórz kalkulator” (`window`, `window_list`, `open_app`). Zna stan okna po akcji, więc nie
   mówi „zrobione” na ślepo.
-- **Widzi ekran.** Gdy wydajesz polecenie, dyktafon robi zrzut monitora pod
+- **Widzi ekran.** Gdy wydajesz polecenie, skylark robi zrzut monitora pod
   kursorem w trakcie mówienia i dołącza go do polecenia. Asystent otwiera zrzut tylko wtedy, gdy
   polecenie dotyczy tego, co widać. `desk_screens` ogranicza, które monitory dla niego istnieją
   (domyślnie wszystkie). Dwa monitory nazywają się left i right, trzy left, middle i right.
@@ -169,7 +169,7 @@ subagentowi, tak samo sprawę, która dwa razy mu nie wyszła albo o którą pro
   rysunek w SVG („narysuj kotka”). Rysunki są przezroczyste dla kliknięć i same znikają.
 - **Klika i pisze.** Przyciski po nazwie (`click_on`), resztę po współrzędnych. Mysz i klawiatura przez uinput, ze znacznikiem w miejscu kliknięcia.
   Kliknięcie czeka, aż puścisz mysz; przewijaniu mały ruch nie przeszkadza.
-- **Pyta o zgodę, i pilnuje tego kod, nie model.** Dyktafon sam zatrzymuje kliknięcie w przycisk, który wysyła,
+- **Pyta o zgodę, i pilnuje tego kod, nie model.** Skylark sam zatrzymuje kliknięcie w przycisk, który wysyła,
   kupuje, publikuje albo usuwa („Wyślij”, „Zapłać”, „Usuń”…, także po angielsku), Enter w komunikatorze i w terminalu przy groźnym
   poleceniu, oraz polecenia powłoki typu `rm`, `sudo`, `git push`. Nie pyta, gdy sam nazwiesz przycisk („kliknij Wyślij”).
   Odpowiadasz w powiadomieniu albo głosem: skrótem dyktowania („tak”, „nie”) albo skrótem asystenta, wtedy każda inna
@@ -177,23 +177,23 @@ subagentowi, tak samo sprawę, która dwa razy mu nie wyszła albo o którą pro
   asystent ma też pytać sam.
 - **Na zablokowanym ekranie** nie klika, nie pisze i nie robi zrzutów.
 - Tray: **„Asystent widzi ekran”** wyłącza zrzuty ekranu (`screen_share`). Zrzuty leżą w
-  `$XDG_RUNTIME_DIR/dyktafon/screen-*.jpg`, zostaje ostatnich 12, a znikają po wylogowaniu.
+  `$XDG_RUNTIME_DIR/skylark/screen-*.jpg`, zostaje ostatnich 12, a znikają po wylogowaniu.
   Zrzut, który asystent obejrzy, trafia do modelu jak każda wiadomość.
 
 Jak to jest zbudowane:
-- `dyktafon/desk.py` (w demonie): zrzuty przez D-Bus `org.kde.KWin.ScreenShot2` (~38 ms na
+- `skylark/desk.py` (w demonie): zrzuty przez D-Bus `org.kde.KWin.ScreenShot2` (~38 ms na
   monitor), uinput, przeliczanie współrzędnych, potwierdzenia;
-- `dyktafon/kwin.py`: krótkie skrypty wykonywane w KWin (kursor, okna), wynik wraca przez D-Bus;
+- `skylark/kwin.py`: krótkie skrypty wykonywane w KWin (kursor, okna), wynik wraca przez D-Bus;
   `windows.py`: lista okien, akcje, uruchamianie aplikacji z plików `.desktop`;
-- `dyktafon/browser.py`: przeglądarki, zakładki i historia; `match.py`: dopasowanie nazw odporne na
+- `skylark/browser.py`: przeglądarki, zakładki i historia; `match.py`: dopasowanie nazw odporne na
   polskie końcówki i błędy rozpoznania;
-- `dyktafon/quick.py` (rozumie proste zdania) i `local.py` (wykonuje je); `a11y.py`: przyciski okna z AT-SPI, w osobnym
+- `skylark/quick.py` (rozumie proste zdania) i `local.py` (wykonuje je); `a11y.py`: przyciski okna z AT-SPI, w osobnym
   procesie; `hands.py`: klikanie, pisanie i numery; `gate.py`: co wymaga zgody;
-- `dyktafon/turns.py` + `hook.py`: hooki Claude Code (`asystent/.claude/settings.json`) meldują demonowi każdy krok
+- `skylark/turns.py` + `hook.py`: hooki Claude Code (`assistant/.claude/settings.json`) meldują demonowi każdy krok
   asystenta i odnoszą mu „stop”, poprawkę albo odmowę, bo polecenie `t3` nie umie przerwać tury;
-- `dyktafon/later.py`: przypomnienia, pilnowane wątki i zestawy; `hud.py`: pasek stanu;
-- `dyktafon/overlay.py`: osobny proces Qt z oknami layer-shell na monitorach;
-- `dyktafon/mcp_server.py`: serwer MCP, który przekazuje narzędzia do gniazda demona. W Claude Code
+- `skylark/later.py`: przypomnienia, pilnowane wątki i zestawy; `hud.py`: pasek stanu;
+- `skylark/overlay.py`: osobny proces Qt z oknami layer-shell na monitorach;
+- `skylark/mcp_server.py`: serwer MCP, który przekazuje narzędzia do gniazda demona. W Claude Code
   jest zarejestrowany w zakresie „local” dla tego repo (`install.sh`), bo T3 nie wczytuje
   `.mcp.json` projektu. Inni dostawcy dostają go z T3 Code ([INSTALL.md](INSTALL.md), krok 3).
 
@@ -218,33 +218,33 @@ wstrzymaj) i ustawienia.
 
 ## Okno ustawień
 
-„Ustawienia…” w trayu, „Skylark” w menu aplikacji albo `dyktafon settings`. Strony: Start (język okien), Dyktowanie (skróty,
+„Ustawienia…” w trayu, „Skylark” w menu aplikacji albo `skylark settings`. Strony: Start (język okien), Dyktowanie (skróty,
 mikrofon, język, w którym mówisz, słownik), Rozpoznawanie mowy (modele, karta graficzna), Asystent (dostawca, model, opcje), Głos, Ekran i
 prywatność, Strony i pamięć oraz Diagnostyka. Zmiana działa od razu i trafia do `config.toml`, z zachowaniem Twoich komentarzy.
 
 ## Polecenia
 
 ```
-dyktafon status                  # co robi; --json dla szczegółów
-dyktafon transcribe plik.wav     # rozpoznaj plik bez wpisywania (--assistant: jak polecenie)
-dyktafon settings                # okno ustawień
-dyktafon doctor                  # czego brakuje i jak to naprawić (--json, kod 1 = coś nie działa)
-dyktafon get KLUCZ | set KLUCZ WARTOŚĆ   # jedno ustawienie, od razu
-dyktafon fetch voice|whisper [NAZWA]     # pobierz głos albo model (bez nazwy: lista)
-dyktafon mouse                   # dodatek: przycisk myszy Logitech przez Solaar
-dyktafon toggle | cancel         # start/stop, anuluj
-dyktafon stop                    # przerwij asystenta: mowę, klikanie i jego turę
-dyktafon load gpu|cpu / unload   # załaduj / zwolnij model
-dyktafon pause | reload | quit
-systemctl --user restart dyktafon
-journalctl --user -u dyktafon -f # log (także ~/.local/state/dyktafon/dyktafon.log)
+skylark status                  # co robi; --json dla szczegółów
+skylark transcribe plik.wav     # rozpoznaj plik bez wpisywania (--assistant: jak polecenie)
+skylark settings                # okno ustawień
+skylark doctor                  # czego brakuje i jak to naprawić (--json, kod 1 = coś nie działa)
+skylark get KLUCZ | set KLUCZ WARTOŚĆ   # jedno ustawienie, od razu
+skylark fetch voice|whisper [NAZWA]     # pobierz głos albo model (bez nazwy: lista)
+skylark mouse                   # dodatek: przycisk myszy Logitech przez Solaar
+skylark toggle | cancel         # start/stop, anuluj
+skylark stop                    # przerwij asystenta: mowę, klikanie i jego turę
+skylark load gpu|cpu / unload   # załaduj / zwolnij model
+skylark pause | reload | quit
+systemctl --user restart skylark
+journalctl --user -u skylark -f # log (także ~/.local/state/skylark/skylark.log)
 ```
 
 ## Ustawienia
 
 Najprościej w oknie ustawień. Wszystkie są w `config.toml` w tym repo (z komentarzami; powstaje z
-`config.example.toml`), który system widzi jako `~/.config/dyktafon/config.toml`. Po ręcznej edycji: `dyktafon reload`.
-Wartości domyślne są w `dyktafon/config.py`. W `vocabulary` wpisz nazwy i terminy, które Whisper ma pisać po Twojemu:
+`config.example.toml`), który system widzi jako `~/.config/skylark/config.toml`. Po ręcznej edycji: `skylark reload`.
+Wartości domyślne są w `skylark/config.py`. W `vocabulary` wpisz nazwy i terminy, które Whisper ma pisać po Twojemu:
 w naszych próbach dało to więcej niż `hotwords`.
 
 Własne nazwy stron, ważniejsze niż zakładki:
@@ -254,9 +254,9 @@ Własne nazwy stron, ważniejsze niż zakładki:
 "Home Assistant" = "http://homeassistant.local:8123/"
 ```
 
-**Twoje pliki nie trafiają do gita:** `config.toml`, `asystent/MEMORY.local.md` i `asystent/CLAUDE.local.md`. W tym ostatnim
+**Twoje pliki nie trafiają do gita:** `config.toml`, `assistant/MEMORY.local.md` i `assistant/CLAUDE.local.md`. W tym ostatnim
 opisz asystentowi siebie: język, monitory, projekty i maszyny w T3, nazwy, które Whisper przekręca.
-Wspólne instrukcje są w `asystent/CLAUDE.md` i nie zawierają nic osobistego.
+Wspólne instrukcje są w `assistant/CLAUDE.md` i nie zawierają nic osobistego.
 
 ## Instalacja
 
@@ -281,7 +281,7 @@ Nic z tego nie instaluje się ani nie ustawia bez Twojej prośby.
 
 - **Przycisk myszy.** W każdej myszy: Ustawienia systemowe → Mysz, tam przycisk boczny może naciskać jeden ze skrótów.
 - **Mysz Logitech z [Solaarem](https://github.com/pwr-Solaar/Solaar).** Jeśli masz Solaara, na stronie Dyktowanie w ustawieniach
-  oddasz Skylarkowi jeden przycisk (albo `dyktafon mouse`, które wypisuje przyciski, i `dyktafon mouse connect MYSZ PRZYCISK`).
+  oddasz Skylarkowi jeden przycisk (albo `skylark mouse`, które wypisuje przyciski, i `skylark mouse connect MYSZ PRZYCISK`).
   Wtedy jeden przycisk starcza do wszystkiego: sam dyktuje, z **Ctrl** zaczyna polecenie, z **Shift** je ciągnie
   (`assistant_new_key`, `assistant_continue_key`). Twoje reguły Solaara zostają, poprzedni plik leży obok jako
   `rules.yaml.bak`, a „Odłącz” oddaje przycisk. Działa, gdy Solaar jest uruchomiony. Ctrl i Shift czytam z klawiatury
@@ -299,41 +299,41 @@ oraz rzeczy pobrane albo generowane.
 
 | co | gdzie |
 |---|---|
-| kod demona i CLI | `dyktafon/`: `daemon.py` (tray, sesje, asystent), `backend.py` + `gpu.py` (GPU/CPU), `worker.py` (Whisper w kontenerze albo venvie), `shortcuts.py` (skróty globalne), `audio.py` (nagrywanie, frazy, dźwięki), `typer.py` (uinput), `mouse.py` + `keys.py` (dodatek: przycisk Logitecha, Ctrl/Shift), `icons.py`, `tts.py` + `tts_worker.py` (Piper), `config.py`, `t3.py` (dostawcy i modele), `fetch.py` (pobieranie), `doctor.py` (sprawdzenie), `i18n.py` + `locale/` (tłumaczenia), `layout.py` (układ klawiatury), `brand.py` (nazwa) |
-| okno ustawień | `dyktafon/settings/` (`window.py` + `qml/`) |
-| logo | `assets/` (rysuje je `icons.py`: `python3 -m dyktafon.icons assets`) |
+| kod demona i CLI | `skylark/`: `daemon.py` (tray, sesje, asystent), `backend.py` + `gpu.py` (GPU/CPU), `worker.py` (Whisper w kontenerze albo venvie), `shortcuts.py` (skróty globalne), `audio.py` (nagrywanie, frazy, dźwięki), `typer.py` (uinput), `mouse.py` + `keys.py` (dodatek: przycisk Logitecha, Ctrl/Shift), `icons.py`, `tts.py` + `tts_worker.py` (Piper), `config.py`, `t3.py` (dostawcy i modele), `fetch.py` (pobieranie), `doctor.py` (sprawdzenie), `i18n.py` + `locale/` (tłumaczenia), `layout.py` (układ klawiatury), `brand.py` (nazwa) |
+| okno ustawień | `skylark/settings/` (`window.py` + `qml/`) |
+| logo | `assets/` (rysuje je `icons.py`: `python3 -m skylark.icons assets`) |
 | obraz GPU dla AMD | `docker/whisper/Dockerfile` |
 | instalacja | `INSTALL.md` (dla agenta), `install.sh` |
-| instrukcje asystenta w T3 | `asystent/CLAUDE.md` (+ `AGENTS.md` → to samo) |
-| Twoje pliki (poza gitem) | `config.toml`, `asystent/CLAUDE.local.md`; wzory: `config.example.toml`, `asystent/CLAUDE.local.example.md` |
-| integracja z systemem | `install/`: `dyktafon` (polecenie), `dyktafon.service`, `dyktafon.desktop`, `60-dyktafon.rules`, `requirements-*.txt` |
+| instrukcje asystenta w T3 | `assistant/CLAUDE.md` (+ `AGENTS.md` → to samo) |
+| Twoje pliki (poza gitem) | `config.toml`, `assistant/CLAUDE.local.md`; wzory: `config.example.toml`, `assistant/CLAUDE.local.example.md` |
+| integracja z systemem | `install/`: `skylark` (polecenie), `skylark.service`, `skylark.desktop`, `60-skylark.rules`, `requirements-*.txt` |
 | testy | `tests/` (`python3 -m unittest discover -s tests`) |
-| narzędzia asystenta | `dyktafon/desk.py`, `hands.py`, `a11y.py`, `gate.py`, `quick.py`, `local.py`, `turns.py`, `hook.py`, `later.py`, `hud.py`, `kwin.py`, `windows.py`, `browser.py`, `match.py`, `overlay.py`, `mcp_server.py`; uprawnienia w `asystent/.claude/settings.json` |
+| narzędzia asystenta | `skylark/desk.py`, `hands.py`, `a11y.py`, `gate.py`, `quick.py`, `local.py`, `turns.py`, `hook.py`, `later.py`, `hud.py`, `kwin.py`, `windows.py`, `browser.py`, `match.py`, `overlay.py`, `mcp_server.py`; uprawnienia w `assistant/.claude/settings.json` |
 
 **Dowiązania do repo** (zakłada je `install.sh`)
 
 | w systemie | → w repo |
 |---|---|
-| `~/.local/bin/dyktafon` | `install/dyktafon` |
-| `~/.config/systemd/user/dyktafon.service` | `install/dyktafon.service` (włączona, startuje z sesją graficzną) |
-| `~/.local/share/applications/dyktafon.desktop` | `install/dyktafon.desktop` |
-| `~/.local/share/icons/hicolor/scalable/apps/dyktafon.svg` | `assets/logo.svg` |
-| `~/.config/dyktafon/config.toml` | `config.toml` |
+| `~/.local/bin/skylark` | `install/skylark` |
+| `~/.config/systemd/user/skylark.service` | `install/skylark.service` (włączona, startuje z sesją graficzną) |
+| `~/.local/share/applications/skylark.desktop` | `install/skylark.desktop` |
+| `~/.local/share/icons/hicolor/scalable/apps/skylark.svg` | `assets/logo.svg` |
+| `~/.config/skylark/config.toml` | `config.toml` |
 
 **Poza repo** (pobierane albo generowane, nie do gita)
 
 | co | gdzie |
 |---|---|
-| Whisper na CPU | `~/.local/share/dyktafon/venv` (Python 3.12 + faster-whisper) |
-| Piper i głosy | `~/.local/share/dyktafon/tts/`: `piper-venv/`, `piper-voices/*.onnx`, `samples/` (próbki do porównań) |
-| Whisper na GPU | obraz z ustawienia `image`; modele w `models_dir` (domyślnie `~/.cache/dyktafon/models`) |
-| historia, nagrania, logi, dźwięki | `~/.local/state/dyktafon/`: `history.jsonl`, `clips/`, `worker-*.log`, `sounds/`, `assistant.json` (ostatni wątek asystenta), `later.json` (przypomnienia i pilnowane wątki) |
-| gniazdo sterujące | `$XDG_RUNTIME_DIR/dyktafon/dyktafon.sock` |
-| log demona | `journalctl --user -u dyktafon` |
+| Whisper na CPU | `~/.local/share/skylark/venv` (Python 3.12 + faster-whisper) |
+| Piper i głosy | `~/.local/share/skylark/tts/`: `piper-venv/`, `piper-voices/*.onnx`, `samples/` (próbki do porównań) |
+| Whisper na GPU | obraz z ustawienia `image`; modele w `models_dir` (domyślnie `~/.cache/skylark/models`) |
+| historia, nagrania, logi, dźwięki | `~/.local/state/skylark/`: `history.jsonl`, `clips/`, `worker-*.log`, `sounds/`, `assistant.json` (ostatni wątek asystenta), `later.json` (przypomnienia i pilnowane wątki) |
+| gniazdo sterujące | `$XDG_RUNTIME_DIR/skylark/skylark.sock` |
+| log demona | `journalctl --user -u skylark` |
 | dodatek: przycisk Logitecha | `~/.config/solaar/rules.yaml` (dwie reguły dopisane do Twoich) |
 | projekt i wątki w T3 | `~/.t3/userdata/` (projekt „Asystent głosowy”) |
-| rejestracja serwera MCP | `~/.claude.json` → `projects["<repo>"].mcpServers.dyktafon` (`install.sh`) |
-| zrzuty ekranu dla asystenta | `$XDG_RUNTIME_DIR/dyktafon/screen-*.jpg` (ostatnie 12) |
+| rejestracja serwera MCP | `~/.claude.json` → `projects["<repo>"].mcpServers.skylark` (`install.sh`) |
+| zrzuty ekranu dla asystenta | `$XDG_RUNTIME_DIR/skylark/screen-*.jpg` (ostatnie 12) |
 
 ## Wymagania i ograniczenia
 

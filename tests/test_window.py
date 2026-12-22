@@ -18,8 +18,12 @@ try:
     from PyQt6.QtTest import QTest
 except ImportError as ex:
     raise unittest.SkipTest(str(ex))
-from dyktafon import config, doctor, i18n  # noqa: E402
-from dyktafon.settings import window  # noqa: E402
+from skylark import languages
+from skylark import paths
+from skylark import config  # noqa: E402
+from skylark.setup import doctor  # noqa: E402
+from skylark import i18n  # noqa: E402
+from skylark.settings import window  # noqa: E402
 
 PAGES = ("start", "dictation", "model", "assistant", "voice", "screen", "memory", "health")
 
@@ -100,7 +104,7 @@ class Settings(unittest.TestCase):
         return {t for i in self.items() if isinstance(t := i.property("text"), str) and t}
 
     def test_every_page_in_every_language(self):
-        for code in i18n.languages():
+        for code in languages.available():
             self.back.set("ui_language", code)  # while the window is open
             for page in PAGES:
                 self.win.setProperty("page", page)
@@ -110,7 +114,7 @@ class Settings(unittest.TestCase):
                     shown = self.texts()
                     self.assertGreater(len(shown), 8)
                     if code != "en":
-                        words = i18n.catalogue(code)
+                        words = languages.messages(code)
                         self.assertEqual({t for t in shown if t in words and words[t] != t and t not in words.values()}, set())
 
     def test_solaar_shows_only_when_there_is_one(self):
@@ -167,7 +171,7 @@ class Settings(unittest.TestCase):
         self.assertEqual([m["on"] for m in self.sent if m["cmd"] == "record_keys"], [True, False])
 
     def test_names_of_languages(self):
-        self.assertEqual([v for v in window.LANGUAGES.values() if v not in i18n.catalogue("pl")], [])
+        self.assertEqual([v for v in window.LANGUAGES.values() if v not in languages.messages("pl")], [])
 
     def test_the_memory(self):
         self.back.putMemory(-1, "the server is Atlas")
@@ -182,7 +186,7 @@ class Settings(unittest.TestCase):
 
     def test_a_change_from_outside(self):
         config.write("ui_language", "pl")
-        os.utime(config.CONFIG_FILE, (1, 1))
+        os.utime(paths.CONFIG_FILE, (1, 1))
         self.back.poll()
         self.assertEqual(self.win.property("title"), i18n.tr_in("pl", "{name}: settings", name=self.back.name))
 

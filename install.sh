@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Skylark (the `dyktafon` command and service) from this repo: Fedora, KDE Plasma 6, Wayland.
+# Install Skylark (the `skylark` command and service) from this repo: Fedora, KDE Plasma 6, Wayland.
 # Never asks anything and is safe to run again: it links, creates what is missing and leaves the rest
 # alone. INSTALL.md is the walkthrough (written for an agent).
 #
@@ -12,10 +12,10 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 SHARE=${XDG_DATA_HOME:-$HOME/.local/share}
-DATA=$SHARE/dyktafon
+DATA=$SHARE/skylark
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}
-BIN=$HOME/.local/bin/dyktafon
-IMAGE_DEFAULT=localhost/dyktafon-whisper
+BIN=$HOME/.local/bin/skylark
+IMAGE_DEFAULT=localhost/skylark-whisper
 
 say() { printf '\033[1m== %s\033[0m\n' "$*"; }
 warn() { printf '\033[33m!! %s\033[0m\n' "$*"; }
@@ -34,23 +34,23 @@ exec(sys.argv.pop(1))' "$REPO" "$code" "$@"
 }
 
 # The language: the one chosen in the settings, else the system's (before Python is there: LANG).
-UI=$(py 'from dyktafon import config, i18n
+UI=$(py 'from skylark import config, i18n
 print(config.load()[0].ui if config.CONFIG_FILE.exists() else i18n.system())' 2>/dev/null) || case ${LC_ALL:-${LANG:-}} in pl*) UI=pl ;; *) UI=en ;; esac
 
 # A setting as the daemon sees it (config.toml over the defaults), with ~ expanded.
 setting() {
     py 'import os
-from dyktafon import config
+from skylark import config
 print(os.path.expanduser(str(getattr(config.load()[0], sys.argv[1]))))' "$1"
 }
 
 # Every link into the repo: "file in the repo|where the system looks for it".
 LINKS=(
-    "install/dyktafon|$BIN"
-    "install/dyktafon.service|$CONF/systemd/user/dyktafon.service"
-    "install/dyktafon.desktop|$SHARE/applications/dyktafon.desktop"
-    "assets/logo.svg|$SHARE/icons/hicolor/scalable/apps/dyktafon.svg"
-    "config.toml|$CONF/dyktafon/config.toml"
+    "install/skylark|$BIN"
+    "install/skylark.service|$CONF/systemd/user/skylark.service"
+    "install/skylark.desktop|$SHARE/applications/skylark.desktop"
+    "assets/logo.svg|$SHARE/icons/hicolor/scalable/apps/skylark.svg"
+    "config.toml|$CONF/skylark/config.toml"
 )
 
 # ln -sfn, but an existing real file is kept as *.bak first.
@@ -81,14 +81,14 @@ links() {
 personal() {
     say "$(t "Your files" "Twoje pliki")"
     local pair src dst
-    for pair in "config.example.toml|config.toml" "asystent/CLAUDE.local.example.md|asystent/CLAUDE.local.md"; do
+    for pair in "config.example.toml|config.toml" "assistant/CLAUDE.local.example.md|assistant/CLAUDE.local.md"; do
         src=$REPO/${pair%%|*} dst=$REPO/${pair#*|}
         if [ -e "$dst" ]; then
             echo "   $dst"
         else
             # An older install may keep its settings as a real file in ~/.config.
-            if [ "${pair#*|}" = config.toml ] && [ -f "$CONF/dyktafon/config.toml" ]; then
-                src=$CONF/dyktafon/config.toml
+            if [ "${pair#*|}" = config.toml ] && [ -f "$CONF/skylark/config.toml" ]; then
+                src=$CONF/skylark/config.toml
             fi
             cp -L "$src" "$dst"
             warn "$(t "$dst: a new file, fill it in" "$dst: nowy plik, uzupełnij go")"
@@ -105,10 +105,10 @@ as_root() {
 
 system() {
     say "$(t "System packages" "Pakiety systemowe")"
-    command -v dnf >/dev/null || die "$(t "this is not Fedora: install the counterparts of the packages in dyktafon/doctor.py (RPMS, COMMANDS)" "to nie Fedora: zainstaluj odpowiedniki pakietów z dyktafon/doctor.py (RPMS, COMMANDS)")"
+    command -v dnf >/dev/null || die "$(t "this is not Fedora: install the counterparts of the packages in skylark/doctor.py (RPMS, COMMANDS)" "to nie Fedora: zainstaluj odpowiedniki pakietów z skylark/doctor.py (RPMS, COMMANDS)")"
     [ -x /usr/bin/python3 ] || as_root dnf install -y python3
     local found missing
-    found=$(py 'from dyktafon.doctor import missing_packages
+    found=$(py 'from skylark.doctor import missing_packages
 print(*missing_packages())')
     read -ra missing <<<"$found"
     if [ -e /dev/kfd ] && ! command -v podman >/dev/null; then
@@ -124,24 +124,24 @@ print(*missing_packages())')
     if [ -w /dev/uinput ]; then
         echo "   $(t "there" "jest")"
     else
-        as_root sh -ec 'install -m644 "$1" /etc/udev/rules.d/60-dyktafon.rules
-echo uinput > /etc/modules-load.d/dyktafon.conf
+        as_root sh -ec 'install -m644 "$1" /etc/udev/rules.d/60-skylark.rules
+echo uinput > /etc/modules-load.d/skylark.conf
 modprobe uinput
 udevadm control --reload
 udevadm trigger --action=change /dev/uinput
-udevadm settle' sh "$REPO/install/60-dyktafon.rules"
+udevadm settle' sh "$REPO/install/60-skylark.rules"
         [ -w /dev/uinput ] && echo "   $(t "given" "nadany")" || warn "$(t "it starts working after the next login" "zacznie działać po ponownym zalogowaniu")"
     fi
 }
 
 uninstall() {
-    if [ -x "$BIN" ] && grep -qs "dyktafon.* press" "$CONF/solaar/rules.yaml"; then
+    if [ -x "$BIN" ] && grep -qs "skylark.* press" "$CONF/solaar/rules.yaml"; then
         "$BIN" mouse disconnect || true
     fi
     say "$(t "Service" "Usługa")"
-    systemctl --user disable --now dyktafon.service 2>/dev/null || true
+    systemctl --user disable --now skylark.service 2>/dev/null || true
     if command -v claude >/dev/null; then
-        (cd "$REPO" && claude mcp remove -s local dyktafon >/dev/null 2>&1) && echo "   $(t "MCP server unregistered from Claude Code" "serwer MCP wyrejestrowany z Claude Code")" || true
+        (cd "$REPO" && claude mcp remove -s local skylark >/dev/null 2>&1) && echo "   $(t "MCP server unregistered from Claude Code" "serwer MCP wyrejestrowany z Claude Code")" || true
     fi
     say "$(t "Links" "Dowiązania")"
     local pair dst
@@ -153,30 +153,30 @@ uninstall() {
         fi
     done
     systemctl --user daemon-reload
-    local state=${XDG_STATE_HOME:-$HOME/.local/state}/dyktafon
+    local state=${XDG_STATE_HOME:-$HOME/.local/state}/skylark
     if [ "$UI" = pl ]; then
         cat <<EOF
 
 Zostało (usuń sam, jeśli niepotrzebne):
    $DATA  środowiska i głosy
-   ~/.cache/dyktafon  modele Whispera
+   ~/.cache/skylark  modele Whispera
    $state  historia i nagrania
-   $REPO/config.toml, $REPO/asystent/*.local.md  Twoje ustawienia i notatki
+   $REPO/config.toml, $REPO/assistant/*.local.md  Twoje ustawienia i notatki
    obraz podmana $IMAGE_DEFAULT (podman rmi)
    projekt asystenta w T3 Code (t3 project remove)
-   /etc/udev/rules.d/60-dyktafon.rules, /etc/modules-load.d/dyktafon.conf
+   /etc/udev/rules.d/60-skylark.rules, /etc/modules-load.d/skylark.conf
 EOF
     else
         cat <<EOF
 
 Left behind (remove it yourself if you don't need it):
    $DATA  environments and voices
-   ~/.cache/dyktafon  Whisper's models
+   ~/.cache/skylark  Whisper's models
    $state  history and recordings
-   $REPO/config.toml, $REPO/asystent/*.local.md  your settings and notes
+   $REPO/config.toml, $REPO/assistant/*.local.md  your settings and notes
    the podman image $IMAGE_DEFAULT (podman rmi)
    the assistant's project in T3 Code (t3 project remove)
-   /etc/udev/rules.d/60-dyktafon.rules, /etc/modules-load.d/dyktafon.conf
+   /etc/udev/rules.d/60-skylark.rules, /etc/modules-load.d/skylark.conf
 EOF
     fi
 }
@@ -199,7 +199,7 @@ speech() {
         voice=$(setting voice)
         case $voice in
             /*) [ -s "$voice" ] && echo "   $voice" || warn "$(t "there is no voice file $voice" "brak pliku głosu $voice")" ;;
-            *) "$BIN" fetch voice "$voice" | sed 's/^/   /' || warn "$(t "the voice was not downloaded: dyktafon fetch voice $voice" "głos się nie pobrał: dyktafon fetch voice $voice")" ;;
+            *) "$BIN" fetch voice "$voice" | sed 's/^/   /' || warn "$(t "the voice was not downloaded: skylark fetch voice $voice" "głos się nie pobrał: skylark fetch voice $voice")" ;;
         esac
     fi
 }
@@ -207,7 +207,7 @@ speech() {
 graphics() {
     say "$(t "Whisper on the graphics card" "Whisper na karcie graficznej")"
     local how image
-    how=$(py 'from dyktafon import config, gpu
+    how=$(py 'from skylark import config, gpu
 print(gpu.runtime(config.load()[0].gpu_runtime) or "")')
     image=$(setting image)
     case $how in
@@ -216,7 +216,7 @@ print(gpu.runtime(config.load()[0].gpu_runtime) or "")')
             if podman image exists "$image"; then
                 echo "   $(t "the image $image is there" "obraz $image jest")"
             elif [ "$image" != "$IMAGE_DEFAULT" ]; then
-                warn "$(t "the image $image set in config.toml is missing: build it, or: dyktafon set image $IMAGE_DEFAULT" "brak obrazu $image ustawionego w config.toml: zbuduj go albo: dyktafon set image $IMAGE_DEFAULT")"
+                warn "$(t "the image $image set in config.toml is missing: build it, or: skylark set image $IMAGE_DEFAULT" "brak obrazu $image ustawionego w config.toml: zbuduj go albo: skylark set image $IMAGE_DEFAULT")"
             else
                 echo "   $(t "building $image (downloads ROCm, 10 to 20 minutes)" "buduję $image (pobiera ROCm, kilkanaście minut)")"
                 podman build -t "$image" "$REPO/docker/whisper"
@@ -232,14 +232,14 @@ models() {
     local names name
     # The models of the devices that are ready here: no 3 GB for a card that is not set up.
     names=$(py 'from pathlib import Path
-from dyktafon import config, gpu
+from skylark import config, gpu
 c = config.load()[0]
 how = gpu.runtime(c.gpu_runtime)
 ready = c.mode != "cpu" and (gpu.image_exists(c.image) if how == "podman" else how == "venv" and gpu.cuda_env(Path(c.cpu_python).expanduser()))
 print(*dict.fromkeys([c.cpu_model, *([c.gpu_model, c.gpu_fallback_model] if ready else [])]))')
     for name in $names; do
         echo "   $name…"
-        "$BIN" fetch whisper "$name" | sed 's/^/   /' || warn "$(t "not downloaded: dyktafon fetch whisper $name" "nie pobrał się: dyktafon fetch whisper $name")"
+        "$BIN" fetch whisper "$name" | sed 's/^/   /' || warn "$(t "not downloaded: skylark fetch whisper $name" "nie pobrał się: skylark fetch whisper $name")"
     done
 }
 
@@ -248,7 +248,7 @@ assistant() {
     say "$(t "The assistant in T3 Code" "Asystent w T3 Code")"
     local t3 project TITLE
     TITLE=$(t "Voice assistant" "Asystent głosowy")
-    t3=$(py 'from dyktafon import config, t3
+    t3=$(py 'from skylark import config, t3
 print(t3.cli(config.load()[0]) or "")')
     project=$(setting assistant_project)
     if [ -z "$t3" ]; then
@@ -265,12 +265,12 @@ print(t3.cli(config.load()[0]) or "")')
     # WHY local scope: T3 doesn't load a project's .mcp.json (it waits for an interactive approval);
     # local scope is keyed by this git repo and needs none. Other providers get the server from T3 (INSTALL.md).
     if command -v claude >/dev/null; then
-        (cd "$REPO" && claude mcp get dyktafon 2>/dev/null | grep -qF "$REPO/dyktafon/mcp_server.py") || (
+        (cd "$REPO" && claude mcp get skylark 2>/dev/null | grep -qF "$REPO/skylark/mcp_server.py") || (
             cd "$REPO"
-            claude mcp remove -s local dyktafon >/dev/null 2>&1 || true
-            claude mcp add -s local dyktafon -- /usr/bin/python3 -I "$REPO/dyktafon/mcp_server.py" >/dev/null
+            claude mcp remove -s local skylark >/dev/null 2>&1 || true
+            claude mcp add -s local skylark -- /usr/bin/python3 -I "$REPO/skylark/mcp_server.py" >/dev/null
         )
-        echo "   $(t "desktop tools in Claude Code: dyktafon" "narzędzia pulpitu w Claude Code: dyktafon")"
+        echo "   $(t "desktop tools in Claude Code: skylark" "narzędzia pulpitu w Claude Code: skylark")"
     else
         warn "$(t "there is no claude command: if Claude is to be the provider, install it and run this script again" "brak polecenia claude: jeśli dostawcą ma być Claude, zainstaluj je i uruchom ten skrypt ponownie")"
     fi
@@ -279,8 +279,8 @@ print(t3.cli(config.load()[0]) or "")')
 service() {
     say "$(t "Service" "Usługa")"
     systemctl --user daemon-reload
-    systemctl --user enable dyktafon.service >/dev/null 2>&1
-    systemctl --user restart dyktafon.service
+    systemctl --user enable skylark.service >/dev/null 2>&1
+    systemctl --user restart skylark.service
     for _ in $(seq 50); do
         "$BIN" status >/dev/null 2>&1 && break
         sleep 0.1

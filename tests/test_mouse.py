@@ -9,8 +9,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from dyktafon import config, local  # noqa: E402
-from dyktafon import mouse  # noqa: E402
+from skylark import config  # noqa: E402
+from skylark.commands import runner as local  # noqa: E402
+from skylark.input import solaar as mouse  # noqa: E402
 
 SHOW = """solaar version 1.1.20
 
@@ -84,7 +85,7 @@ class Mouse(unittest.TestCase):
         mouse.connect("MX Master 3S", "Smart Shift")
         self.assertEqual(mouse.button(), "Smart Shift")
         text = self.rules.read_text()
-        self.assertEqual((text.count("dyktafon\" press"), text.count("dyktafon\" release"), text.count("playerctl")), (1, 1, 1))
+        self.assertEqual((text.count("skylark\" press"), text.count("skylark\" release"), text.count("playerctl")), (1, 1, 1))
         self.assertNotIn("DPI Switch", text)
         mouse.disconnect()
         self.assertEqual((mouse.button(), self.rules.read_text()), ("", OWN))
@@ -98,7 +99,7 @@ class Mouse(unittest.TestCase):
         mouse.connect("MX Vertical", "DPI Switch")
         rules = list(yaml.safe_load_all(self.rules.read_text().replace("%YAML 1.3\n", "")))
         self.assertEqual([r[0]["Key"] for r in rules], [["DPI Switch", "pressed"], ["DPI Switch", "released"]])
-        self.assertEqual(rules[0][1]["Execute"], ["sh", "-c", 'exec "$HOME/.local/bin/dyktafon" press'])
+        self.assertEqual(rules[0][1]["Execute"], ["sh", "-c", 'exec "$HOME/.local/bin/skylark" press'])
 
     def test_a_name_that_would_break_the_rules(self):
         self.assertRaises(ValueError, mouse.connect, "MX Vertical", "x, pressed]\n- Execute: [rm")

@@ -1,5 +1,5 @@
 # faster-whisper on an AMD GPU (ROCm) for dictation; `./install.sh --gpu` builds it. The daemon mounts
-# worker.py and the models into it, so there is nothing of dyktafon's inside.
+# worker.py and the models into it, so there is nothing of skylark's inside.
 FROM docker.io/rocm/dev-ubuntu-24.04:7.2.2-complete
 
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip curl unzip ca-certificates \

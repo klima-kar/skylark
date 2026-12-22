@@ -6,14 +6,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from dyktafon import i18n  # noqa: E402
-from dyktafon.daemon import Daemon  # noqa: E402
+from skylark import languages
+from skylark import i18n  # noqa: E402
+from skylark.daemon.service import Daemon  # noqa: E402
 
 
 class Tray(unittest.TestCase):
     def test_the_tooltip_after_a_dictation(self):
         self.addCleanup(i18n.use, i18n.current())
-        for code in i18n.languages():
+        for code in languages.available():
             i18n.use(code)
             for last, shown in (({"text": "Hello.", "backend": "gpu", "model": "large-v3", "wait_ms": 700}, "Hello."), ({"text": ""}, ""),
                                 ({"error": "x"}, ""), (None, "")):
