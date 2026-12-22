@@ -10,6 +10,7 @@ _MODELS_INSIDE = Path("/data/models")
 _SINGLE_MODEL_INSIDE = Path("/data/model")
 _WORKER_INSIDE = "/app/worker.py"
 _ALLOCATOR_THAT_AVOIDS_GPU_RESETS = "CT2_CUDA_ALLOCATOR=cub_caching"
+_NO_THREADS_SPINNING_BESIDE_THE_GPU = "OMP_NUM_THREADS=1"
 
 
 def command(image: str, worker: Path, models: Path, model: Path) -> list[str]:
@@ -21,7 +22,8 @@ def command(image: str, worker: Path, models: Path, model: Path) -> list[str]:
         *("podman", "run", "--rm", "-i", "--name", NAME),
         *("--device", "/dev/kfd", "--device", "/dev/dri"),
         *("--security-opt", "seccomp=unconfined", "--security-opt", "label=disable", "--ipc", "host"),
-        *("-e", _ALLOCATOR_THAT_AVOIDS_GPU_RESETS, "-e", "PYTHONWARNINGS=ignore", "-e", "HF_HUB_OFFLINE=1"),
+        *("-e", _ALLOCATOR_THAT_AVOIDS_GPU_RESETS, "-e", _NO_THREADS_SPINNING_BESIDE_THE_GPU),
+        *("-e", "PYTHONWARNINGS=ignore", "-e", "HF_HUB_OFFLINE=1"),
         *("-v", f"{models}:{_MODELS_INSIDE}:ro", *own_mount),
         *("-v", f"{IO_DIR}:{IO_DIR}", "-v", f"{worker}:{_WORKER_INSIDE}:ro"),
         *("--entrypoint", "python3", image, _WORKER_INSIDE, "--model", str(model_inside)),

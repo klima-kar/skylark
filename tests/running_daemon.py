@@ -89,19 +89,23 @@ class FakeMicrophone:
     def __init__(self) -> None:
         self.seconds = 2.0
         self.broken = False
-        self.on_phrase: Callable[[np.ndarray], bool] | None = None
+        self.on_phrase: Callable[[np.ndarray, Any], bool] | None = None
+        self.on_lull: Callable[[np.ndarray], Any] | None = None
+        self.recording: Any = None
 
-    def recorder(self, *_settings: Any, on_phrase: Callable[[np.ndarray], bool], **_options: Any) -> Any:
-        self.on_phrase = on_phrase
+    def recorder(self, *_settings: Any, on_phrase: Any, on_lull: Any, **_options: Any) -> Any:
+        self.on_phrase, self.on_lull = on_phrase, on_lull
         audio = np.zeros(int(self.seconds * RATE), dtype=np.float32)
-        return SimpleNamespace(
+        self.recording = SimpleNamespace(
             start=self._start,
             stop=lambda: audio,
             all_audio=lambda: audio,
             duration=self.seconds,
             phrases=0,
+            draft=None,
             error=None,
         )
+        return self.recording
 
     def _start(self) -> None:
         if self.broken:
@@ -151,6 +155,7 @@ class FakeBackend:
         self.crash: Exception | None = None
         self.for_assistant: list[bool] = []
         self.unloaded: list[str] = []
+        self.kept_ready = 0
 
     def transcribe(self, clip: str, context: str = "", assistant: bool = False) -> dict[str, Any]:
         assert Path(clip).exists()
@@ -167,6 +172,9 @@ class FakeBackend:
 
     def prepare(self) -> None:
         pass
+
+    def keep_ready(self) -> None:
+        self.kept_ready += 1
 
     def shutdown(self) -> None:
         pass
@@ -216,7 +224,10 @@ class FakeDesk:
     def read_screens(self) -> None:
         self.screens_read += 1
 
-    def screenshot(self, which: str = "cursor") -> dict[str, Any]:
+    def screenshot(
+        self, which: str = "cursor", captured: Callable[[], None] = lambda: None
+    ) -> dict[str, Any]:
+        captured()
         shot = {"monitor": "main", "path": f"/shots/{which}.png", "width": 1000, "height": 500}
         return {"ok": True, "shots": [shot], "cursor": {"monitor": "main", "x": 5, "y": 7}}
 
@@ -234,10 +245,17 @@ class FakeThreads:
         self.continued: list[tuple[str, str]] = []
         self.reply = "All done."
         self.error: SendError | None = None
+        self.expected: list[str] = []
         self.answering = threading.Event()
         self.answering.set()
 
     def ensure_installed(self) -> None:
+        pass
+
+    def expect(self, mode: str) -> None:
+        self.expected.append(mode)
+
+    def close(self) -> None:
         pass
 
     def last(self) -> str | None:

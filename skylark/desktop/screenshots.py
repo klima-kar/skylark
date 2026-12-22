@@ -1,5 +1,6 @@
 import logging
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from typing import TYPE_CHECKING
@@ -25,12 +26,13 @@ class Screenshots:
         self._pen = pen
         self._numbers = count(1)
 
-    def take(self, which: str | None = "cursor") -> dict:
+    def take(self, which: str | None = "cursor", captured: Callable[[], None] = lambda: None) -> dict:
         started = time.monotonic()
         cursor = self._screens.cursor_spot()
         monitors = self._monitors(which, cursor)
         with self._pen.status_hidden():
             images = self._capture(monitors, cursor)
+        captured()
         shots = _saved(monitors, images, next(self._numbers))
         _forget_old_files()
         names = "+".join(monitor.alias for monitor in monitors)

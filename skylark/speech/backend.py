@@ -20,6 +20,8 @@ from skylark.speech.worker import Worker, WorkerError
 log = logging.getLogger("skylark.backend")
 
 _WATCH_INTERVAL_SECONDS = 2.0
+_RETURN_INTERVAL_SECONDS = 30.0
+_WORTH_TELLING_SECONDS = 600
 _LOADING_TIMEOUT_SECONDS = 120
 _TRIES = 3
 
@@ -45,30 +47,30 @@ class Backend:
         self._note: str = tr("model not loaded")
         self._last_used = 0.0
         self._transcribing = 0
+        self._wanted = False
+        self._next_return = 0.0
         self._lock = threading.RLock()
         self._workers_changed = threading.Condition(self._lock)
         self._stopping = threading.Event()
         IO_DIR.mkdir(parents=True, exist_ok=True)
-        if shutil.which("podman"):
-            in_thread(_remove_container_of_a_crashed_daemon, name="container-cleanup")
         in_thread(self._watch, name="backend-monitor")
+
+    def keep_ready(self) -> None:
+        with self._lock:
+            self._wanted = True
+            self._next_return = 0.0
 
     def prepare(self) -> None:
         with self._lock:
             self._last_used = time.monotonic()
-            if Device.GPU not in self._workers and self.config.mode != "cpu":
-                try:
-                    self._start_on_gpu()
-                    return
-                except GpuUnavailableError as unavailable:
-                    self._note = unavailable.reason
-            if not self._workers:
-                self._start_on_cpu()
+            self._wanted = True
+            self._load_the_best()
         self._on_change()
 
     def load_now(self, device: str) -> None:
         with self._lock:
             self._last_used = time.monotonic()
+            self._wanted = True
             if device in self._workers:
                 return
             if device == Device.CPU:
@@ -92,6 +94,7 @@ class Backend:
 
     def unload_all(self, reason: str = "") -> None:
         with self._lock:
+            self._wanted = False
             for device in Device:
                 self.unload(device, reason or tr("model unloaded"))
 
@@ -129,6 +132,16 @@ class Backend:
             self._workers.clear()
         for worker in workers:
             worker.stop()
+
+    def _load_the_best(self) -> None:
+        if Device.GPU not in self._workers and self.config.mode != "cpu":
+            try:
+                self._start_on_gpu()
+                return
+            except GpuUnavailableError as unavailable:
+                self._note = unavailable.reason
+        if not self._workers:
+            self._start_on_cpu()
 
     def _start_on_gpu(self) -> None:
         model = placement.model_for_gpu(self.config, self._own_gpu_pids())
@@ -172,6 +185,7 @@ class Backend:
                 return
             del self._workers[worker.device]
             if worker.error:
+                self._wanted = False
                 log.warning("%s worker died: %s", worker.device, worker.error)
                 self._note = _failure(worker, worker.error)
                 self._notify(f"{NAME}: {tr('model error')}", f"{worker.device.upper()}: {worker.error}")
@@ -233,14 +247,18 @@ class Backend:
         return max(0.0, self.config.idle_unload_minutes * 60 - idle)
 
     def _watch(self) -> None:
-        while not self._stopping.wait(_WATCH_INTERVAL_SECONDS):
+        if shutil.which("podman"):
+            _remove_container_of_a_crashed_daemon()
+        while not self._stopping.is_set():
             with self._lock:
-                if not self._workers:
-                    continue
                 if not self._transcribing:
                     self._make_room_on_gpu()
                     self._unload_when_idle()
-            self._on_change()
+                    self._stay_ready()
+                loaded = bool(self._workers)
+            if loaded:
+                self._on_change()
+            self._stopping.wait(_WATCH_INTERVAL_SECONDS)
 
     def _make_room_on_gpu(self) -> None:
         worker = self._workers.get(Device.GPU)
@@ -249,10 +267,19 @@ class Backend:
         loaded = worker.ready.is_set()
         if reason := placement.reason_to_leave_gpu(self.config, self._own_gpu_pids(), loaded):
             self.unload(Device.GPU, reason)
-            self._notify(
-                tr("{name} has left the GPU", name=NAME),
-                tr("{why}. The next dictation runs on the CPU.", why=reason),
-            )
+            self._next_return = time.monotonic() + _RETURN_INTERVAL_SECONDS
+            if time.monotonic() - self._last_used < _WORTH_TELLING_SECONDS:
+                self._notify(
+                    tr("{name} has left the GPU", name=NAME),
+                    tr("{why}. The next dictation runs on the CPU.", why=reason),
+                )
+
+    def _stay_ready(self) -> None:
+        always_ready = self._wanted and self.config.idle_unload_minutes <= 0
+        now = time.monotonic()
+        if always_ready and now >= self._next_return:
+            self._next_return = now + _RETURN_INTERVAL_SECONDS
+            self._load_the_best()
 
     def _unload_when_idle(self) -> None:
         if self._seconds_to_unload() == 0:

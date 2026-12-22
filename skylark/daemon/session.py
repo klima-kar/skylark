@@ -18,7 +18,7 @@ class Mode(StrEnum):
 
 
 class ScreenAtCommand:
-    def __init__(self, take: Callable[[], dict[str, Any]], then: Callable[[], None]) -> None:
+    def __init__(self, take: Callable[..., dict[str, Any]], then: Callable[[], None]) -> None:
         self._shot: dict[str, Any] | None = None
         self._thread = in_thread(self._run, take, then, name="screen")
 
@@ -26,12 +26,12 @@ class ScreenAtCommand:
         self._thread.join(seconds)
         return self._shot
 
-    def _run(self, take: Callable[[], dict[str, Any]], then: Callable[[], None]) -> None:
+    def _run(self, take: Callable[..., dict[str, Any]], then: Callable[[], None]) -> None:
         try:
-            self._shot = take()
+            self._shot = take(captured=then)
         except Exception as error:
             log.warning("screen for assistant: %s", error)
-        then()
+            then()
 
 
 @dataclass

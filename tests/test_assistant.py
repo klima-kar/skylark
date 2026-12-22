@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from skylark import i18n, paths
+from skylark import express, i18n, paths
 from skylark.assistant import later, steps, t3
 from skylark.assistant.later import Later
 from skylark.assistant.memory import Memory
@@ -293,8 +293,26 @@ class Hook(WithDaemon):
         with Launched("hook", self.folder) as hook:
             output, _ = hook.process.communicate(json.dumps(event), PATIENCE_SECONDS)
         self.assertEqual(json.loads(output), {"continue": False})
-        sent = {"cmd": "hook", "event": "PreToolUse", "session": "s", "prompt": None, "tool": "Bash"}
-        self.assertEqual(self.last_message(), {**sent, "input": {"command": "ls"}})
+        self.assertEqual(self.last_message(), {"cmd": "hook", "event": event})
+
+    def test_prints_nothing_when_there_is_nothing_to_say(self) -> None:
+        self.replies["hook"] = {"ok": True, "reply": {}}
+        with Launched("hook", self.folder) as hook:
+            output, _ = hook.process.communicate('{"prompt":\n "a\\nb"}\n', PATIENCE_SECONDS)
+        self.assertEqual((output, self.last_message()["event"]), ("", {"prompt": "a\nb"}))
+
+
+class Button(WithDaemon):
+    def test_the_press_carries_its_time(self) -> None:
+        before = time.time()
+        with Launched("press", self.folder) as press:
+            press.process.communicate(timeout=PATIENCE_SECONDS)
+        message = self.last_message()
+        self.assertEqual(message["cmd"], "press")
+        self.assertTrue(before - 1 <= message["t"] <= time.time())
+
+    def test_the_short_way_leads_to_the_same_socket(self) -> None:
+        self.assertEqual(express.socket_path(), str(paths.SOCKET))
 
 
 class Providers(InTemporaryFolder):

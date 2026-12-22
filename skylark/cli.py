@@ -293,9 +293,9 @@ def _mcp(_arguments: Arguments) -> None:
 
 
 def _hook(_arguments: Arguments) -> None:
-    from skylark.assistant import hook
+    from skylark import express
 
-    hook.report()
+    express.report_event()
 
 
 def _overlay_server(_arguments: Arguments) -> int:

@@ -6,6 +6,8 @@ _SHORTEST_PHRASE_SECONDS = 0.75
 _LONG_PHRASE_SECONDS = 25.0
 _LONGEST_PHRASE_SECONDS = 29.0
 _PAUSE_IN_A_LONG_PHRASE_SECONDS = 0.25
+_LULL_SECONDS = 0.12
+_LAST_LULL_SECONDS = 0.04
 
 _NOISE_MEMORY_CHUNKS = 200
 _NOISE_KNOWN_AFTER_CHUNKS = 10
@@ -19,8 +21,14 @@ class PhraseDetector:
     def __init__(self, pause_seconds: float) -> None:
         self.pause_seconds = pause_seconds
         self.silence_seconds = 0.0
+        self.about_to_end = False
         self._speech_seconds = 0.0
         self._loudness: deque[float] = deque(maxlen=_NOISE_MEMORY_CHUNKS)
+
+    @property
+    def in_lull(self) -> bool:
+        lull = _LAST_LULL_SECONDS if self.about_to_end else _LULL_SECONDS
+        return self._speech_seconds > 0 and self.silence_seconds >= lull
 
     def hear(self, loudness: float, seconds: float) -> None:
         self._loudness.append(loudness)

@@ -5,7 +5,7 @@ from typing import Protocol
 from skylark.config import Config
 from skylark.input.typer import Typer
 
-LIFTING_ONE_KEY_SECONDS = 0.15
+LIFTING_ONE_KEY_SECONDS = 0.03
 LIFTING_THE_WHOLE_HAND_SECONDS = 0.6
 HELD_MODIFIERS_LIMIT_SECONDS = 2
 HELD_MODIFIERS_PAUSE_SECONDS = 0.03

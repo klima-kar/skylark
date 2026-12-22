@@ -86,8 +86,8 @@ class Desk:
     def cursor_global(self) -> tuple[int, int] | None:
         return self._screens.cursor()
 
-    def screenshot(self, which: str = "cursor") -> dict:
-        return self._screenshots.take(which)
+    def screenshot(self, which: str = "cursor", captured: Callable[[], None] = lambda: None) -> dict:
+        return self._screenshots.take(which, captured)
 
     def overlay(self) -> "OverlayClient | None":
         return self._pen.overlay()

@@ -14,7 +14,7 @@ from skylark.daemon.feedback import Feedback
 from skylark.daemon.listening import Listening
 from skylark.daemon.session import Mode, Session
 from skylark.daemon.text_output import Modifiers, TextOutput
-from skylark.daemon.transcription import Transcriber
+from skylark.daemon.transcription import Draft, Transcriber
 from skylark.i18n import tr
 from skylark.speech.backend import Backend
 from skylark.speech.recorder import RATE, Recorder
@@ -36,6 +36,7 @@ class Recording:
 class Dictation(QObject):
     _limit_reached = pyqtSignal()
     _level_changed = pyqtSignal(float)
+    command_began = pyqtSignal(object)
 
     def __init__(
         self,
@@ -141,6 +142,7 @@ class Dictation(QObject):
             self._level_changed.emit,
             self._limit_reached.emit,
             on_phrase=partial(self._take_phrase, session),
+            on_lull=partial(self._transcriber.draft, session),
             pause_s=self._settings.phrase_pause_ms / 1000,
             source=self._settings.microphone,
         )
@@ -159,16 +161,16 @@ class Dictation(QObject):
         session.seconds = round(whole.size / RATE, 1)
         session.clip = clips.save(whole, self._settings.keep_clips)
         session.released = time.monotonic()
-        self._transcriber.submit(rest, session, final=True)
+        self._transcriber.submit(rest, session, final=True, draft=recorder.draft)
 
-    def _take_phrase(self, session: Session, audio: np.ndarray) -> bool:
+    def _take_phrase(self, session: Session, audio: np.ndarray, draft: Draft | None) -> bool:
         if not session.texts:
             self._notice_late_modifier(session)
         keys_are_held = session.by_shortcut and self._settings.shortcut_hold
         would_type_commands = keys_are_held and not session.for_assistant
         if would_type_commands or not self._transcribes_while_recording():
             return False
-        self._transcriber.submit(audio, session)
+        self._transcriber.submit(audio, session, draft=draft)
         return True
 
     def _transcribes_while_recording(self) -> bool:
@@ -186,6 +188,7 @@ class Dictation(QObject):
         session.mode = mode if self._settings.assistant_enabled else Mode.DICTATE
         if session.for_assistant:
             self._listening.begin(session, self._is_recorded)
+            self.command_began.emit(session.mode)
 
     def _mode_of_held_keys(self) -> Mode:
         if not self._settings.assistant_enabled:

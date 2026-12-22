@@ -7,7 +7,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import count
-from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
@@ -37,11 +36,26 @@ class Questions(Protocol):
     def answer(self, text: str, free: bool = False) -> bool: ...
 
 
+@dataclass(eq=False)
+class Draft:
+    audio: np.ndarray
+    context: str
+    for_assistant: bool
+    reply: dict[str, Any] | None = None
+
+    def fits(self, session: Session) -> bool:
+        return self.reply is not None and (self.context, self.for_assistant) == (
+            session.text,
+            session.for_assistant,
+        )
+
+
 @dataclass(frozen=True)
 class _Job:
     audio: np.ndarray
     session: Session
     final: bool
+    draft: Draft | None
 
 
 class Transcriber(QObject):
@@ -65,16 +79,28 @@ class Transcriber(QObject):
         self._events = feedback.events
         self._on_command = on_command
         self._pending_lock = threading.Lock()
-        self._jobs: queue.Queue[_Job] = queue.Queue()
+        self._clips = count(1)
+        self._drafting = False
+        self._jobs: queue.Queue[_Job | Draft] = queue.Queue()
         in_thread(self._work, name="jobs")
 
     @property
     def busy(self) -> bool:
         return bool(self.stage or self.pending)
 
-    def submit(self, audio: np.ndarray, session: Session, final: bool = False) -> None:
+    def draft(self, session: Session, audio: np.ndarray) -> Draft | None:
+        if self.busy or self._drafting or self._backend.status().active != "gpu":
+            return None
+        self._drafting = True
+        draft = Draft(audio, session.text, session.for_assistant)
+        self._jobs.put(draft)
+        return draft
+
+    def submit(
+        self, audio: np.ndarray, session: Session, final: bool = False, draft: Draft | None = None
+    ) -> None:
         self._count(1)
-        self._jobs.put(_Job(audio, session, final))
+        self._jobs.put(_Job(audio, session, final, draft))
         self._events.changed.emit()
 
     def transcribe_file(self, path: str, for_assistant: bool) -> dict[str, Any]:
@@ -93,36 +119,56 @@ class Transcriber(QObject):
             clip.unlink(missing_ok=True)
 
     def _work(self) -> None:
-        for number in count(1):
+        while True:
             job = self._jobs.get()
-            self._process(job, IO_DIR / f"clip-{os.getpid()}-{number}.f32")
+            if isinstance(job, Draft):
+                self._write(job)
+                continue
+            self._process(job)
             if job.final:
                 self._finish(job.session)
             else:
                 self._events.changed.emit()
 
-    def _process(self, job: _Job, clip: Path) -> None:
+    def _write(self, draft: Draft) -> None:
+        try:
+            draft.reply = self._transcribe(draft.audio, draft.context, draft.for_assistant)
+        except Exception as error:
+            log.warning("draft: %s", error)
+        finally:
+            self._drafting = False
+
+    def _process(self, job: _Job) -> None:
         try:
             self._enter(Stage.TRANSCRIBING)
             if job.audio.size >= RATE * SHORTEST_CLIP_SECONDS:
-                self._use(self._recognize(job, clip), job)
+                self._use(self._recognize(job), job)
         except WorkerError as error:
             job.session.errors.append(str(error))
         except Exception as error:
             log.exception("job failed")
             job.session.errors.append(f"{type(error).__name__}: {error}")
         finally:
-            clip.unlink(missing_ok=True)
             self.stage = Stage.IDLE
             self._count(-1)
 
-    def _recognize(self, job: _Job, clip: Path) -> str:
-        session = job.session
-        clip.parent.mkdir(parents=True, exist_ok=True)
-        job.audio.astype(np.float32).tofile(clip)
-        reply = self._backend.transcribe(str(clip), context=session.text, assistant=session.for_assistant)
+    def _recognize(self, job: _Job) -> str:
+        session, draft = job.session, job.draft
+        if draft and draft.fits(session):
+            reply = draft.reply
+        else:
+            reply = self._transcribe(job.audio, session.text, session.for_assistant)
         session.note_recognition(reply)
         return reply.get("text", "")
+
+    def _transcribe(self, audio: np.ndarray, context: str, for_assistant: bool) -> dict[str, Any]:
+        clip = IO_DIR / f"clip-{os.getpid()}-{next(self._clips)}.f32"
+        clip.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            audio.astype(np.float32).tofile(clip)
+            return self._backend.transcribe(str(clip), context=context, assistant=for_assistant)
+        finally:
+            clip.unlink(missing_ok=True)
 
     def _use(self, text: str, job: _Job) -> None:
         session = job.session

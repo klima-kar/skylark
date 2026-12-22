@@ -66,13 +66,14 @@ def _pixels_from_kwin(screen: str) -> tuple[dict, bytes]:
 
 
 def _capture_into(write_end: int, screen: str) -> QDBusMessage:
+    bus = QDBusConnection.sessionBus()
     message = QDBusMessage.createMethodCall(*_SCREENSHOT)
     options = {"include-cursor": True, "native-resolution": False}
     try:
         message.setArguments([screen, options, QDBusUnixFileDescriptor(write_end)])
     finally:
         os.close(write_end)
-    return QDBusConnection.sessionBus().call(message)
+    return bus.call(message)
 
 
 def _read_to_the_end(read_end: int, received: bytearray) -> None:

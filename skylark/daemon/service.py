@@ -48,10 +48,11 @@ class Daemon:
         self._history = History()
         self._create_desktop()
         self._create_dictation()
+        self._threads = self._equipment.threads(self._settings)
         self._assistant = Assistant(
             self._settings,
             self._feedback,
-            self._equipment.threads(self._settings),
+            self._threads,
             self._desk,
             self._controls,
             self._typer,
@@ -63,6 +64,7 @@ class Daemon:
 
     def start(self) -> None:
         self._transcriber.finished.connect(self._on_finished)
+        self._dictation.command_began.connect(self._threads.expect)
         self._events.changed.connect(self._tray.refresh)
         self._events.notice.connect(self._tray.show_message)
         self._events.failed.connect(self._show_failure)
@@ -75,6 +77,7 @@ class Daemon:
         self._tray.show()
         apply_shortcuts(self._settings, self._shortcuts)
         self._server.start()
+        self._backend.keep_ready()
         if self._settings_problem:
             self._tray.show_message(f"{NAME}: {tr('settings')}", self._settings_problem.text)
 
@@ -83,6 +86,7 @@ class Daemon:
         self._tray.hide()
         self._shortcuts.close()
         self._backend.shutdown()
+        self._threads.close()
         self._typer.close()
         self._feedback.voice.close()
         self._assistant.reminders.close()

@@ -32,6 +32,13 @@ BROKEN_WHISPER = "import sys; print('no memory left', file=sys.stderr); sys.exit
 NEVER_READY_WHISPER = "input()"
 
 
+def microphone(*parts: tuple[float, float]) -> str:
+    return (
+        "import sys, numpy as np; sys.stdout.buffer.write(b''.join("
+        f"np.full(int(s * 16000), v, dtype='f4').tobytes() for s, v in {parts}))"
+    )
+
+
 class Phrases(unittest.TestCase):
     def hear(self, detector: PhraseDetector, loudness: float, seconds: float) -> None:
         for _ in range(round(seconds / 0.02)):
@@ -48,6 +55,16 @@ class Phrases(unittest.TestCase):
         detector.start_phrase()
         self.assertFalse(detector.phrase_ended(0.1))
 
+    def test_a_lull_needs_less_silence_once_the_button_is_up(self) -> None:
+        detector = PhraseDetector(pause_seconds=0.3)
+        self.hear(detector, 0.001, 0.5)
+        self.assertFalse(detector.in_lull)
+        self.hear(detector, 0.05, 0.5)
+        self.hear(detector, 0.001, 0.06)
+        self.assertFalse(detector.in_lull)
+        detector.about_to_end = True
+        self.assertTrue(detector.in_lull)
+
     def test_a_long_phrase_ends_at_a_shorter_pause_and_then_without_one(self) -> None:
         detector = PhraseDetector(pause_seconds=0.7)
         self.hear(detector, 0.001, 1)
@@ -60,30 +77,50 @@ class Phrases(unittest.TestCase):
 
 
 class Recording(InTemporaryFolder):
-    def record(self, code: str, on_phrase=lambda _audio: False, max_seconds: float = 60) -> recorder.Recorder:
+    def record(self, code: str, on_phrase=lambda _audio, _draft: False, **options) -> recorder.Recorder:
         self.replace(recorder, "_pipewire_command", lambda _source: [sys.executable, "-c", code])
         self.levels, self.limits = [], []
+        options = {"max_seconds": 60, "pause_s": 0.3, **options}
         recording = recorder.Recorder(
-            max_seconds, self.levels.append, lambda: self.limits.append(True), on_phrase, pause_s=0.3
+            on_level=self.levels.append,
+            on_limit=lambda: self.limits.append(True),
+            on_phrase=on_phrase,
+            **options,
         )
         recording.start()
         recording._reader.join()
         return recording
 
     def test_phrases_are_cut_in_the_middle_of_a_pause_and_nothing_is_lost(self) -> None:
-        code = (
-            "import sys, numpy as np; "
-            "parts = [(0.5, 0), (1, .1), (0.6, 0), (1, .1)]; "
-            "sys.stdout.buffer.write(b''.join("
-            "np.full(int(s * 16000), v, dtype='f4').tobytes() for s, v in parts))"
-        )
         phrases = []
-        recording = self.record(code, lambda audio: phrases.append(audio) or True)
+        sound = microphone((0.5, 0), (1, 0.1), (0.6, 0), (1, 0.1))
+        recording = self.record(sound, lambda audio, _draft: phrases.append(audio) or True)
         rest = recording.stop()
         self.assertEqual(recording.phrases, 1)
         self.assertAlmostEqual(phrases[0].size / recorder.RATE, 1.65, delta=0.03)
         np.testing.assert_array_equal(np.concatenate([*phrases, rest]), recording.all_audio())
         self.assertGreater(max(self.levels), 0.8)
+
+    def test_a_draft_is_asked_for_in_every_lull_and_lives_until_speech_returns(self) -> None:
+        self.assertEqual(self.drafts_of((0.3, 0), (0.5, 0.1), (0.2, 0), (0.5, 0.1), (0.2, 0)), ([1, 2], 2))
+        self.assertEqual(self.drafts_of((0.3, 0), (0.5, 0.1), (0.2, 0), (0.5, 0.1)), ([1], None))
+        self.assertEqual(self.drafts_of((0.6, 0)), ([], None))
+
+    def test_a_phrase_takes_its_draft(self) -> None:
+        taken = []
+        recording = self.record(
+            microphone((0.3, 0), (1, 0.1), (0.4, 0)),
+            lambda _audio, draft: taken.append(draft) or True,
+            on_lull=lambda _audio: "draft",
+        )
+        self.assertEqual((taken, recording.draft), (["draft"], None))
+
+    def drafts_of(self, *parts: tuple[float, float]) -> tuple[list[int], int | None]:
+        drafts = []
+        recording = self.record(
+            microphone(*parts), on_lull=lambda _audio: drafts.append(len(drafts) + 1) or len(drafts)
+        )
+        return drafts, recording.draft
 
     def test_a_failure_is_told_once_nothing_was_recorded(self) -> None:
         recording = self.record("import sys; sys.exit('no microphone')")
@@ -305,6 +342,18 @@ class Backends(InTemporaryFolder):
         self.assertTrue(wait_until(lambda: self.backend.status().gpu == "off"))
         self.assertEqual(self.backend.status().note, self.leave)
         self.assertTrue(wait_until(lambda: self.notices))
+
+    def test_always_ready_unless_the_user_unloads_it(self) -> None:
+        self.replace(backend, "_RETURN_INTERVAL_SECONDS", 0.05)
+        self.backend.keep_ready()
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+        self.leave = self.gpu_refusal = "a game"
+        self.assertTrue(wait_until(lambda: self.backend.status().active == "cpu"))
+        self.assertEqual(self.notices, [])
+        self.leave = self.gpu_refusal = ""
+        self.assertTrue(wait_until(lambda: self.backend.status().active == "gpu"))
+        self.backend.unload_all()
+        self.assertFalse(wait_until(lambda: self.backend.status().gpu != "off", seconds=0.3))
 
     def test_unloads_when_idle(self) -> None:
         self.config.idle_unload_minutes = 0.002

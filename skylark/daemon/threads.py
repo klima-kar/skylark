@@ -5,19 +5,25 @@ import subprocess
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from skylark import paths
 from skylark.assistant import t3
+from skylark.background import in_background
 from skylark.config import Config
+from skylark.daemon.session import Mode
 
 Result = subprocess.CompletedProcess[str]
+Process = subprocess.Popen[str]
 
 LAST_THREAD_FILE = paths.STATE_DIR / "assistant.json"
 SENT_CODES = (0, 2)
 SHOW_SECONDS = 20
 LIST_SECONDS = 10
+USELESS_AFTER_SECONDS = 600
 
 log = logging.getLogger("skylark")
 
@@ -35,6 +41,13 @@ class Threads:
         self._settings = settings
         self._lock = threading.Lock()
         self._started_but_not_written_down = 0
+        self._waiting = _Waiting()
+
+    def expect(self, mode: Mode) -> None:
+        in_background("t3", partial(self._start_ahead, mode))
+
+    def close(self) -> None:
+        self._waiting.forget()
 
     def ensure_installed(self) -> None:
         t3.command(self._settings)
@@ -50,13 +63,11 @@ class Threads:
         return json.loads(result.stdout)
 
     def continue_with(self, thread: str, text: str) -> str:
-        return _reply(self._send("send", "--json", "--wait", thread, "-", text=text))
+        return _reply(self._send(*_continuing(thread), text=text))
 
     def start(self, text: str) -> str:
-        agent = ["--provider", self._settings.assistant_provider, "--model", self._settings.assistant_model]
-        options = ["--json", "--wait", "--generate-title", *agent, *self._options()]
         with self._starting():
-            result = self._send("start", *options, self._project, "-", text=text)
+            result = self._send(*self._starting_arguments(), text=text)
             if thread := _json_object(result.stdout).get("threadId"):
                 _write_down(thread)
         return _reply(result)
@@ -68,6 +79,17 @@ class Threads:
     def _options(self) -> list[str]:
         chosen = [option for option in self._settings.assistant_options if "=" in option]
         return [argument for option in chosen for argument in ("--option", option)]
+
+    def _starting_arguments(self) -> list[str]:
+        agent = ["--provider", self._settings.assistant_provider, "--model", self._settings.assistant_model]
+        return ["start", "--json", "--wait", "--generate-title", *agent, *self._options(), self._project, "-"]
+
+    def _start_ahead(self, mode: Mode) -> None:
+        thread = self.last() if mode is Mode.CONTINUE else None
+        arguments = _continuing(thread) if thread else self._starting_arguments()
+        process = self._waiting.replace(self._command(*arguments))
+        time.sleep(USELESS_AFTER_SECONDS)
+        self._waiting.forget(process)
 
     @contextlib.contextmanager
     def _starting(self) -> Iterator[None]:
@@ -95,16 +117,70 @@ class Threads:
             raise SendError(str(error), detail=str(error)[:120]) from error
 
     def _run(self, *arguments: str, timeout: float, text: str | None = None) -> Result:
+        command = self._command(*arguments)
+        process = self._waiting.take(command) or command.start()
+        with process:
+            try:
+                output, errors = process.communicate(text, timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
+        return Result(process.args, process.returncode, output, errors)
+
+    def _command(self, *arguments: str) -> "_Command":
         command, environment = t3.command(self._settings)
-        return subprocess.run(
-            [*command, "thread", *arguments],
-            input=text,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=environment,
-            check=False,
+        return _Command([*command, "thread", *arguments], environment)
+
+
+@dataclass(frozen=True)
+class _Command:
+    arguments: list[str]
+    environment: dict[str, str]
+
+    def start(self) -> Process:
+        pipe = subprocess.PIPE
+        return subprocess.Popen(
+            self.arguments, stdin=pipe, stdout=pipe, stderr=pipe, text=True, env=self.environment
         )
+
+
+class _Waiting:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._command: _Command | None = None
+        self._process: Process | None = None
+
+    def replace(self, command: _Command) -> Process:
+        with self._lock:
+            if not self._fits(command):
+                self._stop()
+                self._command, self._process = command, command.start()
+            return self._process
+
+    def take(self, command: _Command) -> Process | None:
+        with self._lock:
+            if not self._fits(command):
+                return None
+            process, self._process = self._process, None
+            return process
+
+    def forget(self, process: Process | None = None) -> None:
+        with self._lock:
+            if process in (None, self._process):
+                self._stop()
+
+    def _fits(self, command: _Command) -> bool:
+        return self._process is not None and command == self._command and self._process.poll() is None
+
+    def _stop(self) -> None:
+        process, self._process = self._process, None
+        if process:
+            process.kill()
+            process.communicate()
+
+
+def _continuing(thread: str) -> list[str]:
+    return ["send", "--json", "--wait", thread, "-"]
 
 
 def _reply(result: Result) -> str:

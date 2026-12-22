@@ -451,7 +451,7 @@
  "Leave free on the card": "Zostaw wolnej pamięci karty",
  "When a game or another program needs the memory, the processor takes over.": "Gdy gra albo inny program jej potrzebuje, mowę przejmuje procesor.",
  "Free the memory after": "Zwolnij pamięć po",
- "That long without speech. The next time the model takes a few seconds to load, while you speak.": "Tyle bez mówienia. Następnym razem model ładuje się kilka sekund, w trakcie mówienia.",
+ "That long without speech. Never: the model is always ready, and gives way only to games and other work on the card.": "Tyle bez mówienia. Nigdy: model jest zawsze gotowy i ustępuje tylko grom oraz innej pracy na karcie.",
  "Models": "Modele",
  "On the graphics card": "Na karcie graficznej",
  "When the card has less room": "Gdy na karcie jest mniej miejsca",

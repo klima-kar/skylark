@@ -16,6 +16,7 @@ from skylark.assistant import t3
 from skylark.daemon import threads, transcription
 from skylark.daemon.overview import Overview
 from skylark.daemon.service import survive_errors_in_qt_slots
+from skylark.daemon.session import Mode
 from skylark.daemon.transcription import Stage
 from skylark.speech.recorder import RATE
 from tests.running_daemon import FakeBackend, FakeSpeaker, RunningDaemon, wait_until
@@ -50,11 +51,34 @@ class Dictating(RunningDaemon):
         self.backend.hears = "First."
         self.ask(cmd="press")
         self.assertSoon(lambda: self.microphone.on_phrase)
-        self.assertTrue(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32)))
+        self.assertTrue(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32), None))
         self.assertSoon(lambda: self.typer.typed == ["First. "])
         self.speak("Second.")
         self.assertSoon(self.history)
         self.assertEqual(self.history()[0]["text"], "First. Second.")
+
+    def test_a_draft_written_in_the_last_pause_is_typed_without_another_pass(self):
+        self.backend.hears = "Drafted."
+        self.ask(cmd="press")
+        self.assertSoon(lambda: self.microphone.on_lull)
+        draft = self.microphone.on_lull(np.zeros(RATE, dtype=np.float32))
+        self.assertSoon(lambda: draft.reply)
+        self.microphone.recording.draft = draft
+        self.backend.hears = "Heard again."
+        self.ask(cmd="release")
+        self.assertSoon(self.history)
+        self.assertEqual((self.typer.typed, len(self.backend.for_assistant)), (["Drafted. "], 1))
+
+    def test_a_draft_written_for_dictation_does_not_serve_a_command(self):
+        self.ask(cmd="press")
+        self.assertSoon(lambda: self.microphone.on_lull)
+        self.microphone.recording.draft = self.microphone.on_lull(np.zeros(RATE, dtype=np.float32))
+        self.assertSoon(lambda: self.microphone.recording.draft.reply)
+        self.modifiers.keys = {"ctrl"}
+        self.backend.hears = "what time is it"
+        self.ask(cmd="release")
+        self.assertSoon(self.history)
+        self.assertEqual((self.backend.for_assistant, self.threads.expected), ([False, True], ["new"]))
 
     def test_a_press_that_arrives_after_its_own_release_is_ignored(self):
         self.ask(cmd="release", t=200)
@@ -171,10 +195,12 @@ class Commanding(RunningDaemon):
         self.assertSoon(lambda: not self.ask(cmd="status")["assistant_working"])
         self.assertSoon(lambda: "Stopped" in self.desk.pill.shown)
         self.assertTrue(self.speaker.stopped and self.typer.cancelled and self.desk.refused)
-        refused = self.ask(
-            cmd="hook", event="UserPromptSubmit", prompt=self.threads.started[0], session_id="1"
-        )
-        self.assertTrue(refused["ok"])
+        prompt = {
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": self.threads.started[0],
+            "session_id": "1",
+        }
+        self.assertEqual(self.ask(cmd="hook", event=prompt)["reply"]["continue"], False)
         self.threads.answering.set()
         self.assertFalse(wait_until(lambda: "All done." in self.desk.pill.shown, seconds=0.2))
 
@@ -281,6 +307,23 @@ class TalkingToT3(InTemporaryFolder):
 
     def test_a_thread_is_continued(self):
         self.answer('{"reply": "Again."}')
+        self.assertEqual(self.threads.continue_with("abc", "Once more."), "Again.")
+        self.assertEqual((self.folder / "arguments").read_text(), "thread send --json --wait abc -\n")
+
+    def test_t3_started_ahead_gets_the_message_later(self):
+        self.answer('{"threadId": "abc", "reply": "Hello."}')
+        self.addCleanup(self.threads.close)
+        self.threads.expect(Mode.NEW)
+        self.assertTrue(wait_until((self.folder / "arguments").exists))
+        (self.folder / "t3").unlink()
+        self.assertEqual(self.threads.start("Say hello."), "Hello.")
+        self.assertEqual((self.folder / "message").read_text(), "Say hello.")
+
+    def test_t3_started_ahead_for_another_thread_is_not_used(self):
+        self.answer('{"reply": "Again."}')
+        self.addCleanup(self.threads.close)
+        self.threads.expect(Mode.NEW)
+        self.assertTrue(wait_until((self.folder / "arguments").exists))
         self.assertEqual(self.threads.continue_with("abc", "Once more."), "Again.")
         self.assertEqual((self.folder / "arguments").read_text(), "thread send --json --wait abc -\n")
 

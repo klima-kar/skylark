@@ -62,7 +62,7 @@ Page {
         ChoiceSetting {
             name: "idle_unload_minutes"
             title: qsTr("Free the memory after")
-            note: qsTr("That long without speech. The next time the model takes a few seconds to load, while you speak.")
+            note: qsTr("That long without speech. Never: the model is always ready, and gives way only to games and other work on the card.")
             options: page.idleTimes()
         }
     }

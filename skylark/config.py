@@ -31,7 +31,7 @@ class Config:
     gpu_model: str = "large-v3"
     gpu_fallback_model: str = "large-v3-turbo"
     cpu_model: str = "large-v3-turbo"
-    idle_unload_minutes: float = 30
+    idle_unload_minutes: float = 0
     gpu_reserve_gb: float = 1.5
     beam_size: int = 1
     stream: str = "gpu"

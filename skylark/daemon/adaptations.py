@@ -78,3 +78,4 @@ def _leave_the_other_device(settings: Config, backend: Backend) -> None:
 
 def _load_the_model_again(backend: Backend) -> None:
     backend.unload_all(tr("the model's settings changed: it will be loaded again"))
+    backend.keep_ready()
