@@ -30,7 +30,7 @@ class Desk:
         self,
         config: Config,
         say: Say = lambda _text, _wait: None,
-        overlay_factory: "Callable[[], OverlayClient] | None" = None,
+        overlay_factory: "Callable[[list[str]], OverlayClient] | None" = None,
     ) -> None:
         kwin = KWin()
         self.windows = Windows(kwin)

@@ -58,7 +58,7 @@ class Monitors(InTemporaryFolder):
 
     def test_drawings_land_on_the_desktop(self):
         overlay = mock.Mock()
-        pen = Pen(screens(), lambda: overlay)
+        pen = Pen(screens(), lambda _names: overlay)
         pen.draw(
             [
                 {"type": "circle", "monitor": "left", "x": 10, "y": 20, "r": 5},

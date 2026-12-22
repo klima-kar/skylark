@@ -19,7 +19,7 @@ Item = dict[str, Any]
 
 
 class Pen:
-    def __init__(self, screens: Screens, new_overlay: "Callable[[], OverlayClient] | None") -> None:
+    def __init__(self, screens: Screens, new_overlay: "Callable[[list[str]], OverlayClient] | None") -> None:
         self._screens = screens
         self._new_overlay = new_overlay
         self._overlay: OverlayClient | None = None
@@ -28,7 +28,7 @@ class Pen:
     def overlay(self) -> "OverlayClient | None":
         with self._starting:
             if self._overlay is None and self._new_overlay:
-                self._overlay = self._new_overlay()
+                self._overlay = self._new_overlay(self._screens.names)
             return self._overlay
 
     def draw(self, items: list[Item], seconds: float = 8, replace: bool = True) -> dict:

@@ -30,7 +30,7 @@ from skylark.daemon.transcription import Transcriber
 from skylark.daemon.tray import Tray
 from skylark.daemon.voice import Voice
 from skylark.desktop.hud import Hud
-from skylark.desktop.overlay import OverlayClient
+from skylark.desktop.overlay import start_overlay
 from skylark.i18n import tr
 
 KEYBOARD_SCAN_MS = 120_000
@@ -99,7 +99,7 @@ class Daemon:
         self._output = TextOutput(settings, self._typer, equipment.modifiers)
         self._controls = equipment.controls()
         self._shortcuts = equipment.shortcuts()
-        self._desk = desk = equipment.desk(settings, say=voice.say, overlay_factory=self._start_overlay)
+        self._desk = desk = equipment.desk(settings, say=voice.say, overlay_factory=start_overlay)
         hud = Hud(
             desk.overlay, lambda: desk.current_monitor().name, lambda: settings.hud and not desk.locked()
         )
@@ -183,11 +183,6 @@ class Daemon:
             controls,
         )
         self._server = Server(self._requests.answer)
-
-    def _start_overlay(self) -> OverlayClient:
-        overlay = OverlayClient([monitor.name for monitor in self._desk.monitors.values()])
-        overlay.start()
-        return overlay
 
     def _take_command(self, session: Session) -> None:
         self._assistant.spoken_commands.take(session)

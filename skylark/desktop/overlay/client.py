@@ -94,6 +94,12 @@ class OverlayClient:
             self._server = None
 
 
+def start_overlay(screens: Iterable[str]) -> OverlayClient:
+    overlay = OverlayClient(screens)
+    overlay.start()
+    return overlay
+
+
 class _Server:
     def __init__(self, screens: Iterable[str]) -> None:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)

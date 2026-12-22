@@ -25,6 +25,9 @@ class Monitor:
     w: int
     h: int
 
+    def __str__(self) -> str:
+        return f"{self.alias}={self.name} {self.w}x{self.h}+{self.x}+{self.y}"
+
     @property
     def scale(self) -> float:
         return min(1.0, LONGEST_EDGE_MODELS_SEE_UNSCALED / self.w)
@@ -72,6 +75,10 @@ class Screens:
                 application.primaryScreenChanged,
             ):
                 changed.connect(lambda *_: self.read())
+
+    @property
+    def names(self) -> list[str]:
+        return [monitor.name for monitor in self.monitors.values()]
 
     def read(self) -> None:
         connected = _connected_monitors()
