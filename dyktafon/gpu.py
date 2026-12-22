@@ -1,5 +1,8 @@
 """Is the GPU free for dictation? VRAM, other ROCm (KFD) processes, a shared GPU lock file.
 
+Two ways to run on a GPU: AMD in a podman container (docker/whisper), NVIDIA in the CPU's own venv,
+whose CTranslate2 wheel knows CUDA (it needs the cuBLAS and cuDNN wheels: ``install.sh --gpu``).
+
 Never run GPU work alongside other GPU work: dictation loads on the GPU only
 when no other compute process holds /dev/kfd and the lock file (``gpu_lock``) is free, and it leaves the
 GPU as soon as one shows up. Games don't use KFD; for them the VRAM check is what counts.
@@ -7,6 +10,8 @@ GPU as soon as one shows up. Games don't use KFD; for them the VRAM check is wha
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import time
 from dataclasses import dataclass
@@ -26,8 +31,37 @@ def _drm_card() -> Path | None:
 CARD = _drm_card()
 
 
+def runtime(wanted: str = "auto") -> str | None:
+    """How to reach the GPU here: "podman" (AMD), "venv" (NVIDIA) or None."""
+    if wanted in ("podman", "venv"):
+        return wanted
+    if Path("/dev/kfd").exists():
+        return "podman"
+    return "venv" if shutil.which("nvidia-smi") else None
+
+
+def cuda_env(python: Path) -> dict[str, str] | None:
+    """The environment in which the venv's CTranslate2 finds NVIDIA's libraries; None = not installed."""
+    libs = [str(p) for p in python.parent.parent.glob("lib*/python3*/site-packages/nvidia/*/lib") if p.is_dir()]
+    if not any("cublas" in p for p in libs):
+        return None
+    return {**os.environ, "LD_LIBRARY_PATH": ":".join([*libs, *filter(None, [os.environ.get("LD_LIBRARY_PATH")])])}
+
+
+def _nvidia_vram() -> tuple[float, float] | None:
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=5).stdout
+        used, total = (float(x) for x in out.splitlines()[0].split(","))
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+    return used / 1024, total / 1024
+
+
 def vram_gb() -> tuple[float, float] | None:
-    """(used, total) VRAM in GB, or None without an AMD card."""
+    """(used, total) VRAM in GB, or None when no card tells."""
+    if not Path("/dev/kfd").exists() and shutil.which("nvidia-smi"):
+        return _nvidia_vram()
     if CARD is None:
         return None
     try:
@@ -98,8 +132,6 @@ class Verdict:
 
 def check(need_gb: float, reserve_gb: float, lock: Path, own_pids: set[int] = frozenset()) -> Verdict:
     """May dictation load a model of ``need_gb`` on the GPU now?"""
-    if not Path("/dev/kfd").exists():
-        return Verdict(False, "brak GPU ROCm (/dev/kfd)")
     foreign = kfd_pids() - set(own_pids)
     if foreign:
         names = ", ".join(process_name(p) for p in sorted(foreign))

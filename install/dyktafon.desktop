@@ -1,8 +1,23 @@
 [Desktop Entry]
 Type=Application
-Name=Dyktafon
-Comment=Przytrzymaj przycisk myszy, mów, puść - tekst wpisuje się w miejscu kursora
-Exec=dyktafon toggle
-Icon=audio-input-microphone
+Name=Skylark
+GenericName=Voice dictation and assistant
+GenericName[pl]=Dyktowanie i asystent głosowy
+Comment=Hold a key, speak, let go: the computer types it or does it
+Comment[pl]=Przytrzymaj klawisz, mów, puść: komputer to wpisze albo zrobi
+Exec=dyktafon settings
+Icon=dyktafon
 Categories=Utility;Accessibility;
-Keywords=dictation;whisper;speech;dyktowanie;mowa;
+Keywords=dictation;whisper;speech;voice;assistant;dyktafon;dyktowanie;mowa;asystent;
+StartupWMClass=dyktafon
+Actions=toggle;stop;
+
+[Desktop Action toggle]
+Name=Start or stop dictation
+Name[pl]=Zacznij lub skończ dyktować
+Exec=dyktafon toggle
+
+[Desktop Action stop]
+Name=Stop the assistant
+Name[pl]=Przerwij asystenta
+Exec=dyktafon stop

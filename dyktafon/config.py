@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import tempfile
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -24,7 +26,12 @@ MODEL_REPOS = {
 MODEL_VRAM_GB = {"large-v3-turbo": 2.8, "large-v3": 5.4, "large-v2": 5.4}
 
 # The defaults with comments: copied to config.toml on the first start.
-EXAMPLE = Path(__file__).parent.parent / "config.example.toml"
+REPO = Path(__file__).parent.parent
+EXAMPLE = REPO / "config.example.toml"
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "dyktafon"
+VOICES_DIR = DATA_DIR / "tts/piper-voices"
+# Settings of older versions that no longer do anything.
+RETIRED = {"t3_appimage"}
 
 
 @dataclass
@@ -53,8 +60,11 @@ class Config:
     assistant_confirm_seconds: float = 0
     assistant_new_key: str = "ctrl"
     assistant_continue_key: str = "shift"
-    t3_cli: str = "~/.local/bin/t3"
-    t3_appimage: str = "~/Applications/t3code/T3-Code-x86_64.AppImage"
+    t3_cli: str = ""
+    shortcut_dictate: str = ""
+    shortcut_new: str = ""
+    shortcut_continue: str = ""
+    shortcut_hold: bool = True
     browser: str = "auto"
     browser_history: bool = True
     places: dict[str, str] = field(default_factory=dict)
@@ -64,7 +74,7 @@ class Config:
     accessibility: bool = True
     desk_screens: list[str] = field(default_factory=list)
     tts_enabled: bool = True
-    tts_voice: str = "~/.local/share/dyktafon/tts/piper-voices/pl_PL-justyna_wg_glos-medium.onnx"
+    tts_voice: str = "pl_PL-justyna_wg_glos-medium"
     tts_speed: float = 2.0
     tts_volume: float = 0.6
     tts_python: str = "~/.local/share/dyktafon/tts/piper-venv/bin/python"
@@ -76,10 +86,17 @@ class Config:
     min_record_seconds: float = 0.35
     max_record_seconds: float = 120
     cpu_threads: int = 8
+    gpu_runtime: str = "auto"
     image: str = "localhost/dyktafon-whisper"
     models_dir: str = "~/.cache/dyktafon/models"
     cpu_python: str = "~/.local/share/dyktafon/venv/bin/python"
     gpu_lock: str = ""
+
+    @property
+    def voice_path(self) -> Path:
+        """The voice's file: ``tts_voice`` is a name in VOICES_DIR or a path."""
+        path = Path(self.tts_voice).expanduser()
+        return path if path.is_absolute() else VOICES_DIR / f"{path.name.removesuffix('.onnx')}.onnx"
 
     @property
     def models_path(self) -> Path:
@@ -105,5 +122,112 @@ def load() -> tuple[Config, str | None]:
         return Config(), f"{CONFIG_FILE}: {e}"
     known = {f.name for f in fields(Config)}
     cfg = Config(**{k: v for k, v in data.items() if k in known})
-    unknown = sorted(set(data) - known)
+    unknown = sorted(set(data) - known - RETIRED)
     return cfg, (f"nieznane ustawienia: {', '.join(unknown)}" if unknown else None)
+
+
+# ---- writing, with the file's comments kept --------------------------------------------------------
+
+
+def toml(value) -> str:
+    """A setting's value as TOML."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return f"{value:g}"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(toml(v) for v in value) + "]"
+    raise TypeError(f"{type(value).__name__} is not a setting")
+
+
+def _save(lines: list[str]) -> None:
+    text = "\n".join(lines).rstrip("\n") + "\n"
+    tomllib.loads(text)  # never write a file that cannot be read back
+    path = CONFIG_FILE.resolve()  # ~/.config holds a link into the repo
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, path.stat().st_mode & 0o777 if path.exists() else 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _lines() -> list[str]:
+    if not CONFIG_FILE.exists():
+        load()
+    return CONFIG_FILE.read_text(encoding="utf-8").splitlines()
+
+
+def _value_end(lines: list[str], start: int, stop: int) -> int:
+    """Where the ``key = value`` that begins at ``start`` ends (a list may span lines)."""
+    for end in range(start + 1, stop + 1):
+        try:
+            tomllib.loads("\n".join(lines[start:end]))
+            return end
+        except tomllib.TOMLDecodeError:
+            continue
+    return start + 1
+
+
+def _tables(lines: list[str]) -> list[int]:
+    """The lines that open a table. Not every ``[`` does: a list's items may start with one."""
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if line.startswith("["):
+            out.append(i)
+            i += 1
+        elif not line or line.startswith("#"):
+            i += 1
+        else:
+            i = _value_end(lines, i, len(lines))
+    return out
+
+
+def write(key: str, value) -> None:
+    """Change one setting in config.toml."""
+    lines = _lines()
+    # Tables ([places]) come last in TOML: settings stay above the first one.
+    top = next(iter(_tables(lines)), len(lines))
+    new = f"{key} = {toml(value)}"
+    i = 0
+    while i < top:
+        line = lines[i].strip()
+        if not line or line.startswith("#"):
+            i += 1
+            continue
+        end = _value_end(lines, i, top)
+        if line.split("=", 1)[0].strip() == key:
+            lines[i:end] = [new]
+            break
+        i = end
+    else:
+        # above the comment that introduces the first table
+        while top and top < len(lines) and lines[top - 1].lstrip().startswith("#"):
+            top -= 1
+        at = top
+        while at and not lines[at - 1].strip():
+            at -= 1
+        lines[at:top] = [new, ""] if top < len(lines) else [new]
+    _save(lines)
+
+
+def write_table(name: str, values: dict[str, str]) -> None:
+    """Replace the entries of one table; the comments inside it stay."""
+    lines, body = _lines(), [f"{toml(k)} = {toml(v)}" for k, v in values.items()]
+    tables = _tables(lines)
+    start = next((i for i in tables if lines[i].split("#")[0].strip() == f"[{name}]"), None)
+    if start is None:
+        lines += ["", f"[{name}]", *body]
+    else:
+        end = next((i for i in tables if i > start), len(lines))
+        kept = [line for line in lines[start + 1:end] if line.lstrip().startswith("#")]
+        lines[start + 1:end] = [*kept, *body, *([""] if end < len(lines) else [])]
+    _save(lines)

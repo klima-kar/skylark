@@ -1,5 +1,15 @@
-# Dyktafon: hold the mouse's DPI button, speak, let go; the text is typed at the cursor.
-# Changes take effect after "Przeładuj ustawienia" in the tray menu (or a restart).
+# Skylark (dyktafon): hold a key or a mouse button, speak, let go; the text is typed at the cursor.
+# `dyktafon settings` changes all this in a window and `dyktafon set KEY VALUE` one line at once; after an
+# edit by hand: `dyktafon reload`.
+
+# Global shortcuts, held while you speak: dictation, a command that starts a new assistant thread, a
+# command that continues the last one. "" = none (a mouse button through Solaar works without them:
+# held with Ctrl or Shift it does the other two).
+shortcut_dictate = "Meta+Alt+Space"
+shortcut_new = "Meta+Alt+N"
+shortcut_continue = "Meta+Alt+M"
+# false = press to start, press again to stop
+shortcut_hold = true
 
 # Whisper's language: "pl", "en", ... or "auto"
 language = "pl"
@@ -21,7 +31,9 @@ gpu_reserve_gb = 1.5
 
 # Whisper's models (Hugging Face cache layout; install.sh downloads them here)
 models_dir = "~/.cache/dyktafon/models"
-# The container image with faster-whisper for the GPU (README: Whisper na GPU); without it: the CPU
+# How to reach the graphics card: "auto", "podman" (AMD, the image below) or "venv" (NVIDIA, CUDA in the
+# CPU's environment). `./install.sh --gpu` sets up either; without it Whisper runs on the CPU.
+gpu_runtime = "auto"
 image = "localhost/dyktafon-whisper"
 # A lock file other GPU jobs hold (flock) while they run: dictation then leaves the GPU. "" = none
 gpu_lock = ""
@@ -47,16 +59,20 @@ phrase_pause_ms = 320
 # Keep the last recordings (WAV in ~/.local/state/dyktafon/clips) to tune models; 0 = none
 keep_clips = 40
 
-# Ctrl + button: the dictation starts a thread in the T3 Code voice-assistant project instead of
+# The assistant (its shortcut, or Ctrl + the mouse button): the dictation starts a thread in the T3 Code voice-assistant project instead of
 # being typed. A notification gives assistant_confirm_seconds to cancel (0 = send at once).
 assistant_enabled = true
 # The assistant's project in T3 Code; by default asystent/ in the dyktafon repo
 # assistant_project = "~/Code/dyktafon/asystent"
+# The t3 command; "" = found by itself (PATH, ~/.local/bin, ~/.t3/bin)
+t3_cli = ""
+# Who thinks: any provider that is switched on in T3 Code, its model and options (the settings window
+# lists them). Claude can be stopped at any step; the others stop at their next desktop tool.
 assistant_provider = "claudeAgent"
 assistant_model = "claude-sonnet-5-6"
 assistant_options = ["effort=low"]
 assistant_confirm_seconds = 0
-# Modifiers held with the button: "ctrl", "shift" or "alt". New thread / continue the last one.
+# Modifiers held with the mouse button: "ctrl", "shift" or "alt". New thread / continue the last one.
 assistant_new_key = "ctrl"
 assistant_continue_key = "shift"
 
@@ -83,7 +99,8 @@ browser_history = true
 
 # The assistant may speak (Piper, local CPU); it decides when it is worth it. Speed 1 = normal, 2 = twice as fast.
 tts_enabled = true
-tts_voice = "~/.local/share/dyktafon/tts/piper-voices/pl_PL-justyna_wg_glos-medium.onnx"
+# The voice: a name from `dyktafon fetch voice` or the path of a Piper .onnx file
+tts_voice = "pl_PL-justyna_wg_glos-medium"
 tts_speed = 2.0
 # Loudness of spoken replies, 0.1–1 (a perceptual scale; 0.6 is moderate)
 tts_volume = 0.6

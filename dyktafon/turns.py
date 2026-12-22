@@ -115,6 +115,28 @@ class Turns:
             turn.said += f" {text}"
             return True
 
+    # ---- agents without hooks (Codex, Antigravity…) ---------------------------------------------
+
+    def tool(self, command: str, msg: dict) -> str | None:
+        """A desktop tool is about to run. A turn no hook has reported gets the stop and the user's
+        corrections here, as the tool's refusal; its other tools stay out of reach."""
+        with self._lock:
+            turn = next((t for t in reversed(self._running) if t.session is None), None)
+            if turn is None:
+                return None
+            if turn.halted:
+                return "Not run: the user said stop. End your turn now, without another tool call."
+            words, turn.corrections = " ".join(turn.corrections), []
+        if words:
+            return (f"Not run: the user has just said: „{words}”. Take it into account (it may change or replace "
+                    "what you were doing), then go on.")
+        name = {"pointer": "pointer", "screen": "screen_look", "overlay": "screen_show", "windows": "window_list",
+                "keys": "press_keys"}.get(command, command)
+        args = {**msg, "window": msg.get("query") if command == "window" else msg.get("window")}
+        if name not in ("cursor", "monitors") and (step := describe(name, args)):
+            self.on_step(turn, step)
+        return None
+
     # ---- hooks --------------------------------------------------------------------------------
 
     def hook(self, msg: dict) -> dict:

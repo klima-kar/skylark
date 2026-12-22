@@ -13,6 +13,10 @@
   dyktafon load [gpu|cpu]    load the model now
   dyktafon unload            unload the model (frees VRAM / RAM)
   dyktafon pause             pause / resume
+  dyktafon settings          open the settings window
+  dyktafon set KEY VALUE     change one setting (config.toml) and apply it; get KEY shows it
+  dyktafon doctor [--json]   check what is missing and how to fix it (exit 1 = something is)
+  dyktafon fetch voice|whisper [NAME]   download a voice or a Whisper model (no NAME: list them)
   dyktafon reload            re-read ~/.config/dyktafon/config.toml
   dyktafon quit              stop the daemon
 """
@@ -44,6 +48,52 @@ def send(msg: dict, timeout: float = 2.0) -> dict | None:
         s.close()
 
 
+def setting(cmd: str, args: list[str]) -> int:
+    """get KEY | set KEY VALUE: a list is given as JSON, everything else as it is."""
+    from . import config
+
+    cfg, _ = config.load()
+    if len(args) != (2 if cmd == "set" else 1) or args[0] not in cfg.__dict__ or args[0] == "places":
+        print(f"dyktafon {cmd} KLUCZ{' WARTOŚĆ' if cmd == 'set' else ''}; klucze: {', '.join(cfg.__dict__)}", file=sys.stderr)
+        return 2
+    old = getattr(cfg, args[0])
+    if cmd == "get":
+        print(json.dumps(old, ensure_ascii=False) if isinstance(old, (list, dict)) else config.toml(old).strip('"'))
+        return 0
+    try:
+        if isinstance(old, bool):
+            value: object = {"true": True, "false": False}[args[1].lower()]
+        elif isinstance(old, list):
+            value = [str(v) for v in json.loads(args[1])]
+        else:
+            # A float written without a point reads back as an int: ask the field, not the value.
+            value = float(args[1]) if type(old) is int and config.Config.__annotations__[args[0]] == "float" else type(old)(args[1])
+        config.write(args[0], value)
+    except (KeyError, ValueError, TypeError) as ex:
+        print(f"zła wartość dla {args[0]} ({type(old).__name__}): {ex}", file=sys.stderr)
+        return 2
+    send({"cmd": "reload"})
+    return 0
+
+
+def fetch(args: list[str]) -> int:
+    from . import config
+    from . import fetch as f
+
+    if len(args) == 1 and args[0] in ("voice", "whisper"):
+        print("\n".join(f.VOICES if args[0] == "voice" else config.MODEL_REPOS))
+        return 0
+    if len(args) != 2 or args[0] not in ("voice", "whisper"):
+        print("dyktafon fetch voice|whisper [NAZWA]", file=sys.stderr)
+        return 2
+    try:
+        print(f.voice(args[1]) if args[0] == "voice" else f.whisper(config.load()[0], args[1]))
+    except (OSError, ValueError) as ex:
+        print(f"nie pobrałem: {ex}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "status"
     if cmd in ("-h", "--help", "help"):
@@ -56,6 +106,19 @@ def main(argv: list[str]) -> int:
         from .daemon import run
 
         return run()
+
+    if cmd == "settings":
+        from .settings import run as settings
+
+        return settings(argv[1:])
+    if cmd == "doctor":
+        from .doctor import main as doctor
+
+        return doctor("--json" in argv)
+    if cmd in ("set", "get"):
+        return setting(cmd, argv[1:])
+    if cmd == "fetch":
+        return fetch(argv[1:])
 
     if cmd == "transcribe":
         if len(argv) < 2:

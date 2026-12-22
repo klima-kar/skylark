@@ -1,14 +1,16 @@
 # About this user and their machines
 
-<!-- Copy to CLAUDE.local.md (install.sh does it) and fill in. It is personal: git ignores it. -->
+<!-- install.sh copies this to CLAUDE.local.md; fill that one in. It is personal: git ignores it. -->
 
-Speaks Polish.
+Speaks: (the language to answer in). Works on: (one monitor, or two: "left" and "right"). Browser: (which one).
 
 Names the dictation gets wrong: "Cloud Code" = Claude Code.
 
 ## Where things live
 
+This machine is (its name and system).
+
 | What the user says | Project | Environment |
 |---|---|---|
-| dyktafon, asystent głosowy, ty sam | dyktafon: the dictation daemon and this assistant are one project; your instructions are its `asystent/CLAUDE.md` and this file | this machine |
+| dyktafon, Skylark, asystent głosowy, ty sam | dyktafon: the dictation daemon and this assistant are one project; your instructions are its `asystent/CLAUDE.md` and this file | this machine |
 | nothing project-specific | scratch ("No project") | this machine |

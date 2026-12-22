@@ -27,6 +27,7 @@ from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusUnixFileDescriptor
 from PyQt6.QtGui import QGuiApplication
 
 from . import browser
+from .brand import ICON, NAME
 from .config import RUNTIME_DIR, Config
 from .kwin import KWin, KWinError
 from .match import words
@@ -296,7 +297,7 @@ class Desk:
         im = Image.frombuffer(mode, (w, h), bytes(buf), "raw", raw_mode, stride, 1)
         return im if im.mode == "RGB" else im.convert("RGB")
 
-    def _capture_spectacle(self, targets: list[Monitor], single: bool) -> dict[str, "Image.Image"]:
+    def _capture_spectacle(self, targets: list[Monitor], single: bool) -> dict:
         """Fallback capture via Spectacle (using uncompressed BMP to skip slow PNG deflate)."""
         from PIL import Image
 
@@ -657,7 +658,7 @@ class Desk:
             def ask() -> None:
                 try:
                     p = subprocess.Popen(
-                        ["notify-send", "-p", "--wait", "-a", "Dyktafon", "-u", "critical", "-t", str(int(timeout * 1000)),
+                        ["notify-send", "-p", "--wait", "-a", NAME, "-i", ICON, "-u", "critical", "-t", str(int(timeout * 1000)),
                          "-A", "yes=Tak", "-A", "no=Nie", "Asystent pyta", shown],
                         stdout=subprocess.PIPE, text=True)
                     assert p.stdout

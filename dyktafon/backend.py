@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import gpu
+from .brand import NAME
 from .config import MODEL_VRAM_GB, RUNTIME_DIR, STATE_DIR, WORKER, Config
 
 log = logging.getLogger("dyktafon.backend")
@@ -39,10 +41,12 @@ class WorkerError(RuntimeError):
 class WorkerProc:
     """One worker process (GPU container or CPU venv) and its JSON-lines protocol."""
 
-    def __init__(self, kind: str, model: str, argv: list[str], on_event: Callable[["WorkerProc", str], None]):
+    def __init__(self, kind: str, model: str, argv: list[str], on_event: Callable[["WorkerProc", str], None],
+                 env: dict[str, str] | None = None):
         self.kind = kind
         self.model = model
         self.argv = argv
+        self.container = argv[0] == "podman"
         self.on_event = on_event
         self.ready = threading.Event()
         self.dead = threading.Event()
@@ -56,7 +60,8 @@ class WorkerProc:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         self._stderr = open(STATE_DIR / f"worker-{kind}.log", "w")
         self.proc = subprocess.Popen(
-            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr, text=True, bufsize=1
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr, text=True, bufsize=1,
+            env=env,
         )
         threading.Thread(target=self._read, daemon=True, name=f"worker-{kind}").start()
 
@@ -88,7 +93,7 @@ class WorkerProc:
         self.on_event(self, "exit")
 
     def _find_pid(self) -> int | None:
-        if self.kind != "gpu":
+        if not self.container:
             return self.proc.pid
         try:
             out = subprocess.run(["podman", "inspect", "-f", "{{.State.Pid}}", GPU_CONTAINER],
@@ -141,7 +146,7 @@ class WorkerProc:
                     self.proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     self.proc.kill()
-        if self.kind == "gpu":
+        if self.container:
             subprocess.run(["podman", "rm", "-f", "-t", "2", GPU_CONTAINER],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._stderr.close()
@@ -171,8 +176,9 @@ class Backend:
         self._stopping = False
         IO_DIR.mkdir(parents=True, exist_ok=True)
         # WHY: a crashed daemon leaves the container behind, holding VRAM.
-        threading.Thread(target=subprocess.run, args=(["podman", "rm", "-f", "-t", "1", GPU_CONTAINER],),
-                         kwargs={"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}, daemon=True).start()
+        if shutil.which("podman"):
+            threading.Thread(target=subprocess.run, args=(["podman", "rm", "-f", "-t", "1", GPU_CONTAINER],),
+                             kwargs={"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}, daemon=True).start()
         threading.Thread(target=self._monitor, daemon=True, name="backend-monitor").start()
 
     # ---- workers -------------------------------------------------------------------------
@@ -181,6 +187,9 @@ class Backend:
         model = self.cfg.model_path(name)
         if model is None:
             return None
+        if gpu.runtime(self.cfg.gpu_runtime) == "venv":
+            return [str(Path(self.cfg.cpu_python).expanduser()), "-I", str(WORKER), "--model", str(model),
+                    "--device", "cuda", "--compute", "float16", *self._decode_args()]
         models = self.cfg.models_path
         inside = "/data/models/" + str(model.relative_to(models)) if model.is_relative_to(models) else "/data/model"
         extra = [] if model.is_relative_to(models) else ["-v", f"{model}:/data/model:ro"]
@@ -224,12 +233,23 @@ class Backend:
         names = [self.cfg.gpu_model, self.cfg.gpu_fallback_model]
         return [n for i, n in enumerate(names) if n and n not in names[:i]]
 
+    def gpu_missing(self) -> str | None:
+        """What this computer lacks to run Whisper on the GPU at all; None = nothing."""
+        how = gpu.runtime(self.cfg.gpu_runtime)
+        if how is None:
+            return "brak obsługiwanej karty (AMD z ROCm albo NVIDIA)"
+        if how == "podman" and not gpu.image_exists(self.cfg.image):
+            return f"brak obrazu {self.cfg.image} (./install.sh --gpu)"
+        if how == "venv" and gpu.cuda_env(Path(self.cfg.cpu_python).expanduser()) is None:
+            return "brak bibliotek CUDA w środowisku Whispera (./install.sh --gpu)"
+        return None
+
     def gpu_verdict(self) -> tuple[gpu.Verdict, str | None]:
         """May the GPU take a model now, and which one: the best that fits in free VRAM."""
         if self.cfg.mode == "cpu":
             return gpu.Verdict(False, "tryb: tylko CPU"), None
-        if not gpu.image_exists(self.cfg.image):
-            return gpu.Verdict(False, f"brak obrazu {self.cfg.image} (README: Whisper na GPU)"), None
+        if missing := self.gpu_missing():
+            return gpu.Verdict(False, missing), None
         first: gpu.Verdict | None = None
         for name in self.gpu_models():
             if self.cfg.model_path(name) is None:
@@ -252,7 +272,8 @@ class Backend:
             self.note = f"nie da się uruchomić {kind.upper()} ({model}): brak modelu lub środowiska"
             return None
         log.info("starting %s worker (%s): %s", kind, model, " ".join(argv))
-        w = WorkerProc(kind, model, argv, self._on_worker_event)
+        env = gpu.cuda_env(Path(self.cfg.cpu_python).expanduser()) if kind == "gpu" and argv[0] != "podman" else None
+        w = WorkerProc(kind, model, argv, self._on_worker_event, env)
         if kind == "gpu":
             self.gpu = w
         else:
@@ -277,7 +298,7 @@ class Backend:
                 if not self._stopping and w.error:
                     log.warning("%s worker died: %s", w.kind, w.error)
                     self.note = f"{w.kind.upper()} padło: {w.error}"
-                    self.notify("Dyktafon: błąd modelu", f"{w.kind.upper()}: {w.error}")
+                    self.notify(f"{NAME}: błąd modelu", f"{w.kind.upper()}: {w.error}")
         self.on_change()
 
     def _unload(self, kind: str, why: str | None = None) -> None:
@@ -316,7 +337,7 @@ class Backend:
             if kind == "gpu" and self.gpu is None:
                 verdict, model = self.gpu_verdict()
                 if not verdict.ok:
-                    self.notify("Dyktafon: GPU niedostępne", verdict.reason)
+                    self.notify(f"{NAME}: GPU niedostępne", verdict.reason)
                     return
                 self._start("gpu", model)
             elif kind == "cpu" and self.cpu is None:
@@ -395,7 +416,7 @@ class Backend:
                         why = f"ustąpiłem GPU: brakuje VRAM ({v[1] - v[0]:.1f} GB wolne)"
                     if why and self.busy == 0:
                         self._unload("gpu", why)
-                        self.notify("Dyktafon zwolnił GPU", why + " - następne dyktowanie pójdzie na CPU")
+                        self.notify(f"{NAME} zwolnił GPU", why + " - następne dyktowanie pójdzie na CPU")
                         changed = True
                 idle = time.monotonic() - self.last_used
                 if (self.gpu or self.cpu) and self.busy == 0 and idle > self.cfg.idle_unload_minutes * 60:

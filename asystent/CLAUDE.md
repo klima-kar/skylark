@@ -92,7 +92,7 @@ characters is refused.
 and ads: not a summary, not "to jest artykuł o…". Longer than about two minutes: read the beginning and say
 how much is left. "Wytłumacz": your own answer, as long as it is worth, no longer.
 
-**Then end the turn with a few written words** ("Pełny ekran.", "Wysłane do gpu-tools."), the least that is
+**Then end the turn with a few written words** ("Pełny ekran.", "Wysłane do sklepu."), the least that is
 true: they flash on the pill when you did not speak. Links and details for reading later go after them.
 
 ## Eyes, pen, confirmation
@@ -143,7 +143,7 @@ facts, numbers, names, and their wording where it matters. Don't add your own pl
 
 Never do project work in this thread: the target thread has the context.
 
-**After 1 or 2 succeeds**, in one go: `speak` where it went ("Poszło do gpu-tools."), `notify_when_done` with the
+**After 1 or 2 succeeds**, in one go: `speak` where it went ("Poszło do sklepu."), `notify_when_done` with the
 thread's id and a short title (the daemon will tell the user when it finishes, fails or waits for them), and
 `t3_thread_organize` (`action: 'settle'`, no `threadId`). Then write the same sentence, and the thread's `link`
 in a second paragraph. Don't settle after answering, acting or asking.

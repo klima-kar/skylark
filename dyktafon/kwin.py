@@ -17,7 +17,7 @@ from .config import RUNTIME_DIR
 
 log = logging.getLogger("dyktafon.kwin")
 
-SERVICE = "pl.karpiq.Dyktafon"
+SERVICE = "org.dyktafon.Daemon"
 _WRAP = """(function () {
   var out;
   try { out = {ok: true, value: (function () { %s })()}; }

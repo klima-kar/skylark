@@ -1,5 +1,5 @@
 [Unit]
-Description=Dyktafon - dyktowanie przyciskiem myszy (Whisper)
+Description=Skylark (dyktafon): voice dictation and assistant
 PartOf=graphical-session.target
 After=graphical-session.target plasma-plasmashell.service
 

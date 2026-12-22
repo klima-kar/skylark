@@ -1,27 +1,60 @@
 #!/usr/bin/env bash
-# Install dyktafon from this repo (Fedora KDE, Wayland). Safe to run again: it only links,
-# creates what is missing and leaves the rest alone.
+# Install Skylark (the `dyktafon` command and service) from this repo: Fedora, KDE Plasma 6, Wayland.
+# Never asks anything and is safe to run again: it links, creates what is missing and leaves the rest
+# alone. INSTALL.md is the walkthrough (written for an agent).
 #
-#   ./install.sh            everything
-#   ./install.sh --links    only the links into ~/.config, ~/.local (after moving the repo)
+#   ./install.sh --system     what needs root: packages and access to /dev/uinput (sudo or pkexec asks)
+#   ./install.sh              the rest, for this user: links, Whisper, voice, models, service, assistant
+#   ./install.sh --gpu        the same, and Whisper on the graphics card (AMD: an image of ~20 GB; NVIDIA: CUDA wheels)
+#   ./install.sh --links      only the links and your own files (first step, or after moving the repo)
+#   ./install.sh --uninstall  stop the service and remove what this script linked and registered
 #
-# The mouse is set up through Solaar when DYKTAFON_MOUSE names it (its button key too, if other):
+# A Logitech mouse button through Solaar, when DYKTAFON_MOUSE names the mouse as `solaar show` does:
 #   DYKTAFON_MOUSE="MX Vertical" DYKTAFON_MOUSE_KEY="DPI Switch" DYKTAFON_MOUSE_DPI=800 ./install.sh
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-DATA=${XDG_DATA_HOME:-$HOME/.local/share}/dyktafon
+SHARE=${XDG_DATA_HOME:-$HOME/.local/share}
+DATA=$SHARE/dyktafon
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}
+BIN=$HOME/.local/bin/dyktafon
+IMAGE_DEFAULT=localhost/dyktafon-whisper
 
 say() { printf '\033[1m== %s\033[0m\n' "$*"; }
 warn() { printf '\033[33m!! %s\033[0m\n' "$*"; }
+die() { printf '\033[31m!! %s\033[0m\n' "$*" >&2; exit 1; }
+
+# Python with this repo's modules: `py 'code' args…`
+py() {
+    local code=$1
+    shift
+    /usr/bin/python3 -I -c 'import sys
+sys.path.insert(0, sys.argv.pop(1))
+exec(sys.argv.pop(1))' "$REPO" "$code" "$@"
+}
+
+# A setting as the daemon sees it (config.toml over the defaults), with ~ expanded.
+setting() {
+    py 'import os
+from dyktafon import config
+print(os.path.expanduser(str(getattr(config.load()[0], sys.argv[1]))))' "$1"
+}
+
+# Every link into the repo: "file in the repo|where the system looks for it".
+LINKS=(
+    "install/dyktafon|$BIN"
+    "install/dyktafon.service|$CONF/systemd/user/dyktafon.service"
+    "install/dyktafon.desktop|$SHARE/applications/dyktafon.desktop"
+    "assets/logo.svg|$SHARE/icons/hicolor/scalable/apps/dyktafon.svg"
+    "config.toml|$CONF/dyktafon/config.toml"
+)
 
 # ln -sfn, but an existing real file is kept as *.bak first.
 link() {
     local src=$1 dst=$2
     mkdir -p "$(dirname "$dst")"
     if [ -e "$dst" ] && [ ! -L "$dst" ]; then
-        mv "$dst" "$dst.bak"
+        mv --backup=numbered "$dst" "$dst.bak"
         warn "$dst istniał: zostawiony jako $dst.bak"
     fi
     ln -sfn "$src" "$dst"
@@ -30,14 +63,14 @@ link() {
 
 links() {
     say "Dowiązania"
-    link "$REPO/install/dyktafon" "$HOME/.local/bin/dyktafon"
-    link "$REPO/install/dyktafon.service" "$CONF/systemd/user/dyktafon.service"
-    link "$REPO/install/dyktafon.desktop" "$HOME/.local/share/applications/dyktafon.desktop"
-    # Only for a mouse set up here, or one that already was: these replace your Solaar rules.
-    if [ -n "${DYKTAFON_MOUSE:-}" ] || [ -L "$CONF/solaar/rules.yaml" ]; then
+    local pair
+    for pair in "${LINKS[@]}"; do
+        link "$REPO/${pair%%|*}" "${pair#*|}"
+    done
+    # An older install linked the Solaar rules too: renew that link after the repo moves.
+    if [ -L "$CONF/solaar/rules.yaml" ] && [[ $(readlink "$CONF/solaar/rules.yaml") == */install/solaar-rules.yaml ]]; then
         link "$REPO/install/solaar-rules.yaml" "$CONF/solaar/rules.yaml"
     fi
-    link "$REPO/config.toml" "$CONF/dyktafon/config.toml"
     # WHY: T3 can't change a project's root. A project made at another path (assistant_project in
     # config.toml) is a link to asystent/, renewed here after the repo moves.
     local project
@@ -45,6 +78,10 @@ links() {
     if [ -L "$project" ]; then
         link "$REPO/asystent" "$project"
     fi
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) warn "~/.local/bin nie jest w PATH tej powłoki: używaj $BIN" ;;
+    esac
 }
 
 # Your own files: made from the examples once, never overwritten, ignored by git.
@@ -66,135 +103,230 @@ personal() {
     done
 }
 
-# A setting as the daemon sees it (config.toml over the defaults), with ~ expanded.
-setting() {
-    /usr/bin/python3 -I -c 'import os, sys
-sys.path.insert(0, sys.argv[1])
-from dyktafon import config
-print(os.path.expanduser(str(getattr(config.load()[0], sys.argv[2]))))' "$REPO" "$1"
+as_root() {
+    if [ "$(id -u)" = 0 ]; then "$@"
+    elif sudo -n true 2>/dev/null || [ -t 0 ]; then sudo "$@"
+    else pkexec "$@"  # no terminal to type a password in (an agent): KDE asks in a window
+    fi
 }
 
-if [ "${1:-}" = "--links" ]; then
-    personal
-    links
-    exit 0
-fi
-
-say "Pakiety systemowe"
-missing=()
-for p in python3-pyqt6 python3-evdev python3-pillow python3-gobject at-spi2-core pipewire-utils wl-clipboard libnotify; do
-    rpm -q "$p" >/dev/null 2>&1 || missing+=("$p")
-done
-command -v ffmpeg >/dev/null || missing+=(ffmpeg-free)
-command -v yt-dlp >/dev/null || missing+=(yt-dlp)
-command -v uv >/dev/null || warn "brak uv: curl -LsSf https://astral.sh/uv/install.sh | sh"
-if [ ${#missing[@]} -gt 0 ]; then
-    warn "brakuje: ${missing[*]}"
-    echo "   pkexec dnf install ${missing[*]}"
-else
-    echo "   komplet"
-fi
-[ -w /dev/uinput ] || warn "/dev/uinput nie jest zapisywalny: wpisywanie tekstu nie zadziała (potrzebna reguła udev uaccess)"
-
-personal
-links
-
-say "Whisper na CPU (venv)"
-if [ ! -x "$DATA/venv/bin/python" ]; then
-    uv venv -q --python 3.12 "$DATA/venv"
-fi
-VIRTUAL_ENV="$DATA/venv" uv pip install -q -r "$REPO/install/requirements-whisper-cpu.txt"
-echo "   $DATA/venv"
-
-say "Piper (odpowiedzi głosem)"
-if [ ! -x "$DATA/tts/piper-venv/bin/python" ]; then
-    uv venv -q --python 3.12 "$DATA/tts/piper-venv"
-fi
-VIRTUAL_ENV="$DATA/tts/piper-venv" uv pip install -q -r "$REPO/install/requirements-piper.txt"
-VOICES="$DATA/tts/piper-voices"
-mkdir -p "$VOICES"
-# name|url base (without .onnx)
-for v in \
-    "pl_PL-justyna_wg_glos-medium|https://huggingface.co/WitoldG/polish_piper_models/resolve/main/pl_PL-justyna_wg_glos-medium" \
-    "pl_PL-mc_speech-medium|https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/mc_speech/medium/pl_PL-mc_speech-medium" \
-    "pl_PL-gosia-medium|https://huggingface.co/rhasspy/piper-voices/resolve/main/pl/pl_PL/gosia/medium/pl_PL-gosia-medium"; do
-    name=${v%%|*}; url=${v#*|}
-    for ext in onnx onnx.json; do
-        [ -s "$VOICES/$name.$ext" ] || curl -fsSL -o "$VOICES/$name.$ext" "$url.$ext"
-    done
-    echo "   $name"
-done
-
-say "Modele Whispera i obraz GPU"
-MODELS=$(setting models_dir)
-IMAGE=$(setting image)
-whisper_models=(mobiuslabsgmbh/faster-whisper-large-v3-turbo)
-if command -v podman >/dev/null && podman image exists "$IMAGE" 2>/dev/null; then
-    echo "   obraz $IMAGE jest"
-    whisper_models+=(Systran/faster-whisper-large-v3)
-else
-    warn "brak obrazu $IMAGE: Whisper będzie działał na CPU (README: Whisper na GPU)"
-fi
-for repo in "${whisper_models[@]}"; do
-    if compgen -G "$MODELS/models--${repo/\//--}/snapshots/*/model.bin" >/dev/null; then
-        echo "   $repo"
-    else
-        echo "   pobieram $repo (kilka GB)"
-        "$DATA/venv/bin/python" -I -c 'import sys
-from huggingface_hub import snapshot_download
-snapshot_download(sys.argv[1], cache_dir=sys.argv[2])' "$repo" "$MODELS"
+system() {
+    say "Pakiety systemowe"
+    command -v dnf >/dev/null || die "to nie Fedora: zainstaluj odpowiedniki pakietów z dyktafon/doctor.py (RPMS, COMMANDS)"
+    [ -x /usr/bin/python3 ] || as_root dnf install -y python3
+    local found missing
+    found=$(py 'from dyktafon.doctor import missing_packages
+print(*missing_packages())')
+    read -ra missing <<<"$found"
+    if [ -e /dev/kfd ] && ! command -v podman >/dev/null; then
+        missing+=(podman)  # Whisper on an AMD card runs in a container
     fi
-done
+    if [ ${#missing[@]} -gt 0 ]; then
+        as_root dnf install -y "${missing[@]}"
+    else
+        echo "   komplet"
+    fi
+    say "Dostęp do /dev/uinput (wpisywanie i klikanie)"
+    if [ -w /dev/uinput ]; then
+        echo "   jest"
+    else
+        as_root sh -ec 'install -m644 "$1" /etc/udev/rules.d/60-dyktafon.rules
+echo uinput > /etc/modules-load.d/dyktafon.conf
+modprobe uinput
+udevadm control --reload
+udevadm trigger --action=change /dev/uinput
+udevadm settle' sh "$REPO/install/60-dyktafon.rules"
+        [ -w /dev/uinput ] && echo "   nadany" || warn "zacznie działać po ponownym zalogowaniu"
+    fi
+}
 
-say "Mysz (Solaar)"
-MOUSE=${DYKTAFON_MOUSE:-}
-KEY=${DYKTAFON_MOUSE_KEY:-DPI Switch}
-if [ -z "$MOUSE" ]; then
-    echo "   pominięta (DYKTAFON_MOUSE nieustawione); bez Solaara: skrót klawiszowy na dyktafon toggle"
-elif solaar show "$MOUSE" >/dev/null 2>&1; then
+uninstall() {
+    say "Usługa"
+    systemctl --user disable --now dyktafon.service 2>/dev/null || true
+    if command -v claude >/dev/null; then
+        (cd "$REPO" && claude mcp remove -s local dyktafon >/dev/null 2>&1) && echo "   serwer MCP wyrejestrowany z Claude Code" || true
+    fi
+    say "Dowiązania"
+    local pair dst
+    for pair in "${LINKS[@]}" "install/solaar-rules.yaml|$CONF/solaar/rules.yaml"; do
+        dst=${pair#*|}
+        if [ -L "$dst" ] && [ "$(readlink -f "$dst")" = "$(readlink -f "$REPO/${pair%%|*}")" ]; then
+            rm "$dst"
+            echo "   usunięte: $dst"
+        fi
+    done
+    systemctl --user daemon-reload
+    cat <<EOF
+
+Zostało (usuń sam, jeśli niepotrzebne):
+   $DATA  środowiska i głosy
+   ~/.cache/dyktafon  modele Whispera
+   ${XDG_STATE_HOME:-$HOME/.local/state}/dyktafon  historia i nagrania
+   $REPO/config.toml, $REPO/asystent/*.local.md  Twoje ustawienia i notatki
+   obraz podmana $IMAGE_DEFAULT (podman rmi)
+   projekt „Asystent głosowy” w T3 Code (t3 project remove)
+   reguły Dyktafonu w $CONF/solaar/rules.yaml, /etc/udev/rules.d/60-dyktafon.rules, /etc/modules-load.d/dyktafon.conf
+EOF
+}
+
+venv() {  # venv FOLDER REQUIREMENTS…
+    local dir=$1
+    shift
+    [ -x "$dir/bin/python" ] || uv venv -q --python 3.12 "$dir"
+    VIRTUAL_ENV=$dir uv pip install -q "$@"
+    echo "   $dir"
+}
+
+speech() {
+    say "Whisper na procesorze"
+    venv "$DATA/venv" -r "$REPO/install/requirements-whisper-cpu.txt"
+    if [ "$(setting tts_enabled)" = True ]; then
+        say "Głos asystenta (Piper)"
+        venv "$DATA/tts/piper-venv" -r "$REPO/install/requirements-piper.txt"
+        local voice
+        voice=$(setting tts_voice)
+        case $voice in
+            /*) [ -s "$voice" ] && echo "   $voice" || warn "brak pliku głosu $voice" ;;
+            *) "$BIN" fetch voice "$voice" | sed 's/^/   /' || warn "głos się nie pobrał: dyktafon fetch voice $voice" ;;
+        esac
+    fi
+}
+
+graphics() {
+    say "Whisper na karcie graficznej"
+    local how image
+    how=$(py 'from dyktafon import config, gpu
+print(gpu.runtime(config.load()[0].gpu_runtime) or "")')
+    image=$(setting image)
+    case $how in
+        podman)
+            command -v podman >/dev/null || die "brak podmana: ./install.sh --system"
+            if podman image exists "$image"; then
+                echo "   obraz $image jest"
+            elif [ "$image" != "$IMAGE_DEFAULT" ]; then
+                warn "brak obrazu $image ustawionego w config.toml: zbuduj go albo: dyktafon set image $IMAGE_DEFAULT"
+            else
+                echo "   buduję $image (pobiera ROCm, kilkanaście minut)"
+                podman build -t "$image" "$REPO/docker/whisper"
+            fi ;;
+        venv)
+            venv "$DATA/venv" -r "$REPO/install/requirements-whisper-nvidia.txt" ;;
+        *) warn "nie widzę karty AMD z ROCm (/dev/kfd) ani NVIDIA (nvidia-smi): zostaje procesor" ;;
+    esac
+}
+
+models() {
+    say "Modele Whispera"
+    local names name
+    # The models of the devices that are ready here: no 3 GB for a card that is not set up.
+    names=$(py 'from pathlib import Path
+from dyktafon import config, gpu
+c = config.load()[0]
+how = gpu.runtime(c.gpu_runtime)
+ready = c.mode != "cpu" and (gpu.image_exists(c.image) if how == "podman" else how == "venv" and gpu.cuda_env(Path(c.cpu_python).expanduser()))
+print(*dict.fromkeys([c.cpu_model, *([c.gpu_model, c.gpu_fallback_model] if ready else [])]))')
+    for name in $names; do
+        echo "   $name…"
+        "$BIN" fetch whisper "$name" | sed 's/^/   /' || warn "nie pobrał się: dyktafon fetch whisper $name"
+    done
+}
+
+mouse() {
+    [ -n "${DYKTAFON_MOUSE:-}" ] || return 0
+    say "Mysz (Solaar)"
+    local mouse=$DYKTAFON_MOUSE key=${DYKTAFON_MOUSE_KEY:-DPI Switch} rules=$CONF/solaar/rules.yaml
+    command -v solaar >/dev/null || die "brak Solaara: sudo dnf install solaar"
+    if [ -e "$rules" ] && grep -q dyktafon "$rules"; then
+        echo "   reguły są w $rules"
+    else
+        # Added to your own rules, not in their place.
+        mkdir -p "$(dirname "$rules")"
+        if [ -e "$rules" ]; then
+            cp --backup=numbered "$rules" "$rules.bak"
+            sed "1d; s/DPI Switch/$key/" "$REPO/install/solaar-rules.yaml" >>"$rules"
+        else
+            sed "s/DPI Switch/$key/" "$REPO/install/solaar-rules.yaml" >"$rules"
+        fi
+        echo "   dopisane do $rules"
+    fi
+    if ! solaar show "$mouse" >/dev/null 2>&1; then
+        warn "$mouse niewidoczna dla Solaara (nazwy: solaar show)"
+        return 0
+    fi
     if [ -n "${DYKTAFON_MOUSE_DPI:-}" ]; then
-        solaar config "$MOUSE" dpi "$DYKTAFON_MOUSE_DPI" >/dev/null && echo "   DPI $DYKTAFON_MOUSE_DPI"
+        solaar config "$mouse" dpi "$DYKTAFON_MOUSE_DPI" >/dev/null && echo "   DPI $DYKTAFON_MOUSE_DPI"
     fi
     # WHY both: Solaar takes the value's name in the desktop's language.
-    if solaar config "$MOUSE" divert-keys "$KEY" Diverted >/dev/null 2>&1 \
-        || solaar config "$MOUSE" divert-keys "$KEY" Przekierowany >/dev/null 2>&1; then
-        echo "   „$KEY” przekierowany do reguł"
+    if solaar config "$mouse" divert-keys "$key" Diverted >/dev/null 2>&1 \
+        || solaar config "$mouse" divert-keys "$key" Przekierowany >/dev/null 2>&1; then
+        echo "   „$key” przekierowany do reguł"
     else
-        warn "nie udało się przekierować „$KEY”: ustaw to w oknie Solaara (Key/Button Diversion)"
+        warn "nie udało się przekierować „$key”: ustaw to w oknie Solaara (Key/Button Diversion)"
     fi
-else
-    warn "$MOUSE niewidoczna dla Solaara: ustaw później (README)"
-fi
+    systemctl --user try-restart app-solaar@autostart.service 2>/dev/null || true
+}
 
-say "Projekt asystenta w T3 Code"
-T3=$(setting t3_cli)
-PROJECT=$(setting assistant_project)
-if [ ! -x "$T3" ]; then
-    warn "brak $T3: asystent głosowy wymaga T3 Code i jego CLI (t3_cli w config.toml)"
-elif [ -s "${XDG_STATE_HOME:-$HOME/.local/state}/dyktafon/assistant.json" ]; then
-    echo "   $PROJECT"  # already in use
-elif "$T3" project add --title "Asystent głosowy" "$PROJECT" >/dev/null; then
-    echo "   dodany: $PROJECT"
-else
-    warn "nie udało się dodać projektu: $T3 project add \"$PROJECT\""
-fi
+assistant() {
+    [ "$(setting assistant_enabled)" = True ] || return 0
+    say "Asystent w T3 Code"
+    local t3 project
+    t3=$(py 'from dyktafon import config, t3
+print(t3.cli(config.load()[0]) or "")')
+    project=$(setting assistant_project)
+    if [ -z "$t3" ]; then
+        warn "nie ma T3 Code (https://t3.codes): dyktowanie działa bez niego, asystent nie"
+        return 0
+    fi
+    if timeout 30 "$t3" thread list --json --project "$project" >/dev/null 2>&1; then
+        echo "   projekt: $project"
+    elif timeout 30 "$t3" project add --title "Asystent głosowy" "$project" >/dev/null; then
+        echo "   projekt dodany: $project"
+    else
+        warn "nie udało się dodać projektu. Uruchom T3 Code, potem: $t3 project add --title 'Asystent głosowy' '$project'"
+    fi
+    # WHY local scope: T3 doesn't load a project's .mcp.json (it waits for an interactive approval);
+    # local scope is keyed by this git repo and needs none. Other providers get the server from T3 (INSTALL.md).
+    if command -v claude >/dev/null; then
+        (cd "$REPO" && claude mcp get dyktafon 2>/dev/null | grep -qF "$REPO/dyktafon/mcp_server.py") || (
+            cd "$REPO"
+            claude mcp remove -s local dyktafon >/dev/null 2>&1 || true
+            claude mcp add -s local dyktafon -- /usr/bin/python3 -I "$REPO/dyktafon/mcp_server.py" >/dev/null
+        )
+        echo "   narzędzia pulpitu w Claude Code: dyktafon"
+    else
+        warn "brak polecenia claude: jeśli dostawcą ma być Claude, zainstaluj je i uruchom ten skrypt ponownie"
+    fi
+}
 
-say "Narzędzia asystenta (MCP: ekran, nakładka, mysz, klawiatura)"
-# WHY local scope: T3 doesn't load a project's .mcp.json (it waits for an interactive approval);
-# local scope is keyed by this git repo and needs none.
-if command -v claude >/dev/null; then
-    (cd "$REPO" && claude mcp get dyktafon >/dev/null 2>&1 \
-        || claude mcp add -s local dyktafon -- /usr/bin/python3 -I "$REPO/dyktafon/mcp_server.py" >/dev/null)
-    echo "   dyktafon -> $REPO/dyktafon/mcp_server.py"
-else
-    warn "brak claude CLI: dodaj serwer MCP ręcznie (README)"
-fi
+service() {
+    say "Usługa"
+    systemctl --user daemon-reload
+    systemctl --user enable dyktafon.service >/dev/null 2>&1
+    systemctl --user restart dyktafon.service
+    for _ in $(seq 50); do
+        "$BIN" status >/dev/null 2>&1 && break
+        sleep 0.1
+    done
+}
 
-say "Usługa"
-systemctl --user daemon-reload
-systemctl --user enable dyktafon.service >/dev/null 2>&1
-systemctl --user restart dyktafon.service
-sleep 1
-"$HOME/.local/bin/dyktafon" status | head -1
-echo
-echo "Gotowe. Po zmianie reguł Solaara: systemctl --user restart app-solaar@autostart.service"
+GPU=
+case "${1:-}" in
+    --system) system; exit ;;
+    --links) personal; links; exit ;;
+    --uninstall) uninstall; exit ;;
+    --gpu) GPU=1 ;;
+    "") ;;
+    *) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0"; exit 2 ;;
+esac
+
+command -v uv >/dev/null || die "brak uv i być może innych pakietów: najpierw ./install.sh --system"
+personal
+links
+speech
+[ -z "$GPU" ] || graphics
+models
+mouse
+assistant
+service
+say "Sprawdzenie"
+"$BIN" doctor || true

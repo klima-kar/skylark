@@ -74,6 +74,15 @@ class Speaker:
         self.last_text = ""
         self.error: str | None = None
 
+    def use(self, python: Path, voice: Path) -> None:
+        """Another voice, from the next sentence on."""
+        self.stop()
+        with self._lock:
+            self.python, self.voice, self.error = python, voice, None
+            proc, self._proc = self._proc, None
+        if proc and proc.poll() is None:
+            proc.terminate()
+
     def _worker(self) -> subprocess.Popen:
         if self._proc and self._proc.poll() is None:
             return self._proc

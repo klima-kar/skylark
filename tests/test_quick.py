@@ -41,7 +41,7 @@ CASES = {
     # For the assistant: more than one step, a question, a wish.
     "Otwórz pocztę i sprawdź, czy coś przyszło": None, "Ile mam wolnego miejsca na dysku?": None,
     "Przewiń w dół i przeczytaj mi ostatni komentarz": None, "Zamknij wszystkie okna, które nic nie robią": None,
-    "W projekcie gpu-tools dodaj eksport map": None, "Nie, na prawy ekran": None, "Kliknij to, co jest po prawej, a potem zapisz": None,
+    "W projekcie sklep dodaj eksport zamówień": None, "Nie, na prawy ekran": None, "Kliknij to, co jest po prawej, a potem zapisz": None,
 }
 
 

@@ -1,8 +1,9 @@
 """Is Ctrl held right now? Asked once per press, from the keyboards' key state (EVIOCGKEY).
 
 Solaar cannot see modifiers on Wayland, so the daemon reads the state itself from the keyboard
-devices it may open (the BlackWidow is readable through the plugdev group). Nothing is read
-continuously: one query of the current state at the moments that matter.
+devices it may open. Many systems let no program do that: then the mouse button only dictates, and
+the assistant has its own shortcuts (shortcuts.py). Nothing is read continuously: one query of the
+current state at the moments that matter.
 """
 
 from __future__ import annotations
@@ -21,9 +22,11 @@ MODIFIERS = {
     e.KEY_LEFTCTRL: "ctrl", e.KEY_RIGHTCTRL: "ctrl",
     e.KEY_LEFTSHIFT: "shift", e.KEY_RIGHTSHIFT: "shift",
     e.KEY_LEFTALT: "alt", e.KEY_RIGHTALT: "alt",
+    e.KEY_LEFTMETA: "meta", e.KEY_RIGHTMETA: "meta",
 }
 _devices: list[InputDevice] = []
 _scanned = 0.0
+_warned = False
 
 
 def _keyboards() -> list[InputDevice]:
@@ -36,7 +39,7 @@ def _keyboards() -> list[InputDevice]:
 
 def refresh() -> list[InputDevice]:
     """Rescan /dev/input (~100 ms): hotplugged or unplugged keyboards."""
-    global _devices, _scanned
+    global _devices, _scanned, _warned
     for dev in _devices:
         try:
             dev.close()
@@ -53,13 +56,14 @@ def refresh() -> list[InputDevice]:
         else:
             dev.close()
     _devices, _scanned = found, time.monotonic()
-    if not found:
+    if not found and not _warned:
+        _warned = True
         log.warning("no readable keyboard: Ctrl + button cannot be detected")
     return found
 
 
 def held() -> set[str]:
-    """Modifiers held on any keyboard now: a subset of {"ctrl", "shift", "alt"}."""
+    """Modifiers held on any keyboard now: a subset of {"ctrl", "shift", "alt", "meta"}."""
     global _scanned
     out: set[str] = set()
     for dev in _keyboards():
@@ -68,6 +72,10 @@ def held() -> set[str]:
         except OSError:
             _scanned = 0.0  # unplugged: rescan next time
     return out
+
+
+def readable() -> bool:
+    return bool(_keyboards())
 
 
 def ctrl_held() -> bool:
