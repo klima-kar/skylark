@@ -1,79 +1,149 @@
-"""T3 Code as the daemon and the settings see it: its command line, and which agents and models it has."""
-
-from __future__ import annotations
-
 import json
 import os
 import shutil
 from pathlib import Path
+from typing import Any, TypedDict
 
 from skylark.config import Config
-from skylark.paths import RUNTIME_DIR
 from skylark.i18n import tr
+from skylark.paths import RUNTIME_DIR
 
-# These carry the hooks (assistant/.claude/settings.json) that stop and correct a turn at any step.
 HOOKED = {"claudeAgent"}
+APPIMAGE_MOUNTS = Path("/tmp")
+
+
+class Choice(TypedDict):
+    id: str
+    label: str
+
+
+class Option(TypedDict):
+    id: str
+    label: str
+    choices: list[Choice]
+    default: str
+
+
+class Model(TypedDict):
+    id: str
+    label: str
+    options: list[Option]
+    default: bool
+
+
+class Provider(TypedDict):
+    id: str
+    label: str
+    ready: bool
+    hooks: bool
+    models: list[Model]
 
 
 def home() -> Path:
     return Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3")
 
 
-def cli(cfg: Config) -> str | None:
-    """The t3 command: the one set in config.toml, else the installed one."""
-    for path in (cfg.t3_cli, "~/.local/bin/t3", str(home() / "bin/t3")):
-        if path and os.access(Path(path).expanduser(), os.X_OK):
-            return str(Path(path).expanduser())
+def cli(config: Config) -> str | None:
+    for candidate in (config.t3_cli, "~/.local/bin/t3", str(home() / "bin/t3")):
+        path = Path(candidate).expanduser()
+        if candidate and os.access(path, os.X_OK):
+            return str(path)
     return shutil.which("t3")
 
 
-def command(cfg: Config) -> tuple[list[str], dict[str, str]]:
-    """The command line's beginning and its environment. WHY: the AppImage's ``t3`` mounts it on every
-    call (~0.35 s); while the desktop app runs, its mount already has the CLI: run that directly."""
-    env = dict(os.environ)
-    for mount in sorted(Path("/tmp").glob(".mount_T3-Cod*")):
-        exe, entry = mount / "t3code", mount / "resources/app.asar/apps/server/dist/bin.mjs"
-        if exe.exists() and os.access(exe, os.X_OK):
-            cache = RUNTIME_DIR / "node-cache"
-            cache.mkdir(parents=True, exist_ok=True)
-            env |= {"ELECTRON_RUN_AS_NODE": "1", "NODE_COMPILE_CACHE": str(cache),
-                    "T3CODE_HOME": str(home()), "T3CODE_CLI_PATH": str(home() / "bin/t3")}
-            return [str(exe), str(entry)], env
-    found = cli(cfg)
+def command(config: Config) -> tuple[list[str], dict[str, str]]:
+    if from_running_app := _command_without_mounting_the_appimage():
+        return from_running_app
+    found = cli(config)
     if not found:
         raise OSError(tr("T3 Code (the t3 command) was not found"))
-    return [found], env
+    return [found], dict(os.environ)
 
 
-def _options(model: dict) -> list[dict]:
-    out = []
-    for d in (model.get("capabilities") or {}).get("optionDescriptors") or []:
-        if d.get("type") == "boolean":
-            choices = [{"id": "false", "label": tr("No")}, {"id": "true", "label": tr("Yes")}]
-            default = "true" if d.get("currentValue") is True else "false"
-        else:
-            choices = [{"id": str(o.get("id")), "label": str(o.get("label") or o.get("id"))} for o in d.get("options") or []]
-            default = str(d.get("currentValue") or next((o["id"] for o in d.get("options") or [] if o.get("isDefault")), ""))
-        if len(choices) > 1:
-            out.append({"id": str(d.get("id")), "label": str(d.get("label") or d.get("id")), "choices": choices, "default": default})
-    return out
+def providers() -> list[Provider]:
+    caches = (_json(path) for path in sorted((home() / "caches").glob("*.json")))
+    found = [_provider(cache) for cache in caches if _describes_a_provider(cache)]
+    usable = [provider for provider in found if provider["models"]]
+    return sorted(usable, key=lambda provider: (not provider["hooks"], provider["label"].lower()))
 
 
-def providers() -> list[dict]:
-    """The agents switched on in T3 Code with their models and options, from the lists T3 keeps for
-    itself. It has no command for that; when the files change shape, the settings take typed names."""
-    found = []
-    for path in sorted((home() / "caches").glob("*.json")):
-        try:
-            d = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(d, dict) or not isinstance(d.get("models"), list) or not d.get("enabled") or not d.get("instanceId"):
-            continue
-        models = [{"id": str(m["slug"]), "label": str(m.get("name") or m["slug"]), "options": _options(m),
-                   "default": bool(m.get("isDefault"))}
-                  for m in d["models"] if isinstance(m, dict) and m.get("slug")]
-        if models:
-            found.append({"id": str(d["instanceId"]), "label": str(d.get("displayName") or d["instanceId"]),
-                          "ready": d.get("status") == "ready", "hooks": str(d.get("driver")) in HOOKED, "models": models})
-    return sorted(found, key=lambda p: (not p["hooks"], p["label"].lower()))
+def _command_without_mounting_the_appimage() -> tuple[list[str], dict[str, str]] | None:
+    for mount in sorted(APPIMAGE_MOUNTS.glob(".mount_T3-Cod*")):
+        executable = mount / "t3code"
+        if executable.exists() and os.access(executable, os.X_OK):
+            entry = mount / "resources/app.asar/apps/server/dist/bin.mjs"
+            return [str(executable), str(entry)], os.environ | _node_environment()
+    return None
+
+
+def _node_environment() -> dict[str, str]:
+    cache = RUNTIME_DIR / "node-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    return {
+        "ELECTRON_RUN_AS_NODE": "1",
+        "NODE_COMPILE_CACHE": str(cache),
+        "T3CODE_HOME": str(home()),
+        "T3CODE_CLI_PATH": str(home() / "bin/t3"),
+    }
+
+
+def _json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _describes_a_provider(cache: Any) -> bool:
+    return (
+        isinstance(cache, dict)
+        and isinstance(cache.get("models"), list)
+        and bool(cache.get("enabled"))
+        and bool(cache.get("instanceId"))
+    )
+
+
+def _provider(cache: dict[str, Any]) -> Provider:
+    return Provider(
+        id=str(cache["instanceId"]),
+        label=str(cache.get("displayName") or cache["instanceId"]),
+        ready=cache.get("status") == "ready",
+        hooks=str(cache.get("driver")) in HOOKED,
+        models=[_model(model) for model in cache["models"] if isinstance(model, dict) and model.get("slug")],
+    )
+
+
+def _model(model: dict[str, Any]) -> Model:
+    descriptors = (model.get("capabilities") or {}).get("optionDescriptors") or []
+    options = [_option(descriptor) for descriptor in descriptors]
+    return Model(
+        id=str(model["slug"]),
+        label=str(model.get("name") or model["slug"]),
+        options=[option for option in options if len(option["choices"]) > 1],
+        default=bool(model.get("isDefault")),
+    )
+
+
+def _option(descriptor: dict[str, Any]) -> Option:
+    is_switch = descriptor.get("type") == "boolean"
+    choices, default = _switch(descriptor) if is_switch else _selection(descriptor)
+    return Option(
+        id=str(descriptor.get("id")),
+        label=str(descriptor.get("label") or descriptor.get("id")),
+        choices=choices,
+        default=default,
+    )
+
+
+def _switch(descriptor: dict[str, Any]) -> tuple[list[Choice], str]:
+    choices = [Choice(id="false", label=tr("No")), Choice(id="true", label=tr("Yes"))]
+    return choices, "true" if descriptor.get("currentValue") is True else "false"
+
+
+def _selection(descriptor: dict[str, Any]) -> tuple[list[Choice], str]:
+    options = descriptor.get("options") or []
+    choices = [
+        Choice(id=str(item.get("id")), label=str(item.get("label") or item.get("id"))) for item in options
+    ]
+    preset = next((item["id"] for item in options if item.get("isDefault")), "")
+    return choices, str(descriptor.get("currentValue") or preset)

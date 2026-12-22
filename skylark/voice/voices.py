@@ -13,7 +13,9 @@ class Voice:
 
 
 VOICES = {
-    "pl_PL-justyna_wg_glos-medium": Voice("Justyna", "https://huggingface.co/WitoldG/polish_piper_models/resolve/main"),
+    "pl_PL-justyna_wg_glos-medium": Voice(
+        "Justyna", "https://huggingface.co/WitoldG/polish_piper_models/resolve/main"
+    ),
     "pl_PL-gosia-medium": Voice("Gosia", f"{_PIPER}/pl/pl_PL/gosia/medium"),
     "pl_PL-darkman-medium": Voice("Darkman", f"{_PIPER}/pl/pl_PL/darkman/medium"),
     "pl_PL-mc_speech-medium": Voice("MC Speech", f"{_PIPER}/pl/pl_PL/mc_speech/medium"),

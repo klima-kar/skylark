@@ -1,0 +1,30 @@
+browser_names = ["przeglądarka"]
+
+[answers]
+yes = ["tak", "jasne", "ok", "okej", "dobra", "dobrze", "zgoda", "potwierdzam"]
+yes_alone = ["rób", "zrób", "wyślij", "dawaj"]
+after_yes_alone = ["to", "tak", "teraz", "już"]
+no = ["nie", "stop", "anuluj", "czekaj", "poczekaj", "wstrzymaj", "zostaw"]
+condition = ["ale", "tylko", "najpierw", "zaraz", "później", "potem", "jeszcze"]
+filler = ["no", "a", "to", "eee", "hmm"]
+
+[clicking]
+verbs = ["kliknij", "klik", "naciśnij", "wciśnij"]
+not_yet = ["nie", "zanim", "gdy", "jak", "jeśli"]
+
+[risky_buttons]
+sending = ["wyślij", "wysyłam", "wysyłaj", "odpowiedz", "prześlij", "zatwierdź*", "złóż zamówienie"]
+publishing = [
+    "opublik*", "publikuj", "udostępnij", "skomentuj", "dodaj komentarz", "dodaj wpis", "dodaj post",
+]
+purchase = [
+    "kup", "kupuję", "kup teraz", "zapłać*", "zamawiam", "zamów", "płacę", "finalizuj*", "subskrybuj", "wykup", "przelej",
+    "wykonaj przelew", "licytuj",
+]
+deleting = [
+    "usuń", "skasuj", "kasuj", "wyczyść", "opróżnij*", "odinstaluj*", "sformatuj", "odrzuć zmiany", "nie zapisuj",
+]
+system = [
+    "uruchom ponownie", "wyłącz komputer", "zamknij system", "zaktualizuj*", "zainstaluj*",
+]
+account = ["wyloguj*", "anuluj subskrypcję", "zamknij konto"]

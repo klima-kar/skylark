@@ -1,23 +1,334 @@
-"""What the tray shows after each dictation: python3 -m unittest discover -s tests"""
-
+import os
 import sys
 import unittest
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from skylark import languages
-from skylark import i18n  # noqa: E402
-from skylark.daemon.service import Daemon  # noqa: E402
+
+import numpy as np
+from PyQt6.QtCore import QTimer
+
+from skylark import config, i18n, languages, paths
+from skylark.assistant import t3
+from skylark.daemon import threads, transcription
+from skylark.daemon.overview import Overview
+from skylark.daemon.service import survive_errors_in_qt_slots
+from skylark.daemon.transcription import Stage
+from skylark.speech.recorder import RATE
+from tests.running_daemon import FakeBackend, FakeSpeaker, RunningDaemon, wait_until
+from tests.temporary import InTemporaryFolder
 
 
-class Tray(unittest.TestCase):
-    def test_the_tooltip_after_a_dictation(self):
+class Dictating(RunningDaemon):
+    def test_what_was_said_is_typed_and_remembered(self):
+        self.speak("Hello there.")
+        self.assertSoon(self.history)
+        self.assertEqual(self.typer.typed, ["Hello there. "])
+        entry = self.history()[0]
+        self.assertEqual((entry["text"], entry["backend"], entry["seconds"]), ("Hello there.", "gpu", 2.0))
+        self.assertIsNone(entry["assistant"])
+        self.assertEqual(self.sounds.played, ["start", "stop"])
+        self.assertTrue((paths.CLIPS_DIR / entry["clip"]).exists())
+        self.assertEqual(list(transcription.IO_DIR.iterdir()), [])
+
+    def test_a_too_short_recording_is_dropped(self):
+        self.microphone.seconds = 0.1
+        self.speak("Noise.")
+        self.assertSoon(lambda: "cancel" in self.sounds.played)
+        self.assertEqual((self.typer.typed, self.backend.for_assistant, self.history()), ([], [], []))
+
+    def test_noise_leaves_no_entry(self):
+        self.speak("")
+        self.assertSoon(lambda: "cancel" in self.sounds.played)
+        self.assertEqual((self.typer.typed, self.history()), ([], []))
+        self.assertEqual(self.ask(cmd="status")["last"]["text"], "")
+
+    def test_phrases_are_typed_while_the_user_still_speaks(self):
+        self.backend.hears = "First."
+        self.ask(cmd="press")
+        self.assertSoon(lambda: self.microphone.on_phrase)
+        self.assertTrue(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32)))
+        self.assertSoon(lambda: self.typer.typed == ["First. "])
+        self.speak("Second.")
+        self.assertSoon(self.history)
+        self.assertEqual(self.history()[0]["text"], "First. Second.")
+
+    def test_a_press_that_arrives_after_its_own_release_is_ignored(self):
+        self.ask(cmd="release", t=200)
+        self.ask(cmd="press", t=100)
+        self.assertFalse(self.ask(cmd="status")["recording"])
+
+    def test_the_shortcut_held_and_let_go(self):
+        self.backend.hears = "By keys."
+        self.shortcuts.pressed.emit("dictate")
+        self.assertTrue(self.ask(cmd="status")["recording"])
+        self.shortcuts.released.emit("dictate")
+        self.assertSoon(self.history)
+        self.assertEqual(self.typer.typed, ["By keys. "])
+
+    def test_a_cancelled_recording_types_nothing(self):
+        self.ask(cmd="press")
+        self.ask(cmd="cancel")
+        self.assertSoon(lambda: "cancel" in self.sounds.played)
+        self.assertFalse(self.ask(cmd="status")["recording"])
+        self.assertEqual(self.typer.typed, [])
+
+    def test_paused_it_does_not_record(self):
+        self.ask(cmd="pause")
+        self.ask(cmd="press")
+        status = self.ask(cmd="status")
+        self.assertEqual((status["paused"], status["recording"]), (True, False))
+
+    def test_errors_are_heard_and_the_next_dictation_works(self):
+        self.backend.crash = RuntimeError("out of memory")
+        with self.assertLogs("skylark", "ERROR"):
+            self.speak("Lost.")
+            self.assertSoon(lambda: "error" in self.sounds.played)
+        self.assertEqual(self.ask(cmd="status")["last"]["error"], "RuntimeError: out of memory")
+        self.backend.crash = None
+        self.speak("Kept.")
+        self.assertSoon(self.history)
+        self.assertEqual(self.typer.typed, ["Kept. "])
+
+    def test_without_a_microphone_it_says_so(self):
+        self.microphone.broken = True
+        with self.assertLogs("skylark", "ERROR"):
+            self.ask(cmd="press")
+            self.assertSoon(lambda: "error" in self.sounds.played)
+        self.assertFalse(self.ask(cmd="status")["recording"])
+
+    def test_the_answer_to_a_question_is_not_typed(self):
+        self.desk.confirm_pending = True
+        self.speak("Yes.")
+        self.assertSoon(self.history)
+        self.assertEqual((self.desk.answers, self.typer.typed), (["Yes."], []))
+
+
+class Commanding(RunningDaemon):
+    def test_a_new_thread_then_the_same_one(self):
+        self.modifiers.keys = {"ctrl"}
+        self.speak("Compare these two laptops.")
+        self.assertSoon(lambda: "All done." in self.desk.pill.shown)
+        started = self.threads.started[0]
+        self.assertTrue(
+            started.startswith("Compare these two laptops.\n\n[skylark: the user's screen at the moment")
+        )
+        self.assertIn("/shots/cursor.png (1000x500; pointer: x=5, y=7)", started)
+        self.modifiers.keys = {"shift"}
+        self.speak("And the cheaper one?")
+        self.assertSoon(lambda: self.threads.continued and len(self.history()) == 2)
+        thread, message = self.threads.continued[0]
+        self.assertEqual((thread, message.split("\n")[0]), ("thread-1", "And the cheaper one?"))
+        self.assertEqual((self.backend.for_assistant, self.typer.typed), ([True, True], []))
+        self.assertEqual([entry["assistant"] for entry in self.history()], ["new", "continue"])
+
+    def test_an_answer_to_a_question_is_read_aloud(self):
+        self.threads.reply = "Forty-two gigabytes."
+        self.ask(cmd="ask", text="How much space is left on the disk of the server?")
+        self.assertSoon(lambda: self.speaker.said == ["Forty-two gigabytes."])
+
+    def test_a_simple_command_needs_no_model(self):
+        self.ask(cmd="ask", text="what time is it")
+        self.assertSoon(lambda: self.speaker.said)
+        self.assertRegex(self.speaker.said[0], r"^It is \d\d:\d\d\.$")
+        self.assertEqual(self.threads.started, [])
+
+    def test_the_assistant_learns_what_was_done_without_it(self):
+        steps = [{"action": "open_url", "url": "https://kde.org"}]
+        self.ask(cmd="routine", op="save", name="Morning", steps=steps)
+        self.ask(cmd="ask", text="morning")
+        self.assertSoon(lambda: "Morning: done" in self.desk.pill.shown)
+        self.ask(cmd="ask", text="Compare these two laptops.")
+        self.assertSoon(lambda: self.threads.started)
+        self.assertIn("already done without you: ran the routine “Morning”]", self.threads.started[0])
+
+    def test_a_message_t3_refused(self):
+        self.threads.error = threads.SendError("no such model", detail="no such model", rejected_by_t3=True)
+        self.ask(cmd="ask", text="Compare these two laptops.")
+        self.assertSoon(lambda: "It did not work" in self.desk.pill.shown)
+        self.assertSoon(lambda: "error" in self.sounds.played)
+
+    def test_a_correction_reaches_the_running_turn(self):
+        self.threads.answering.clear()
+        self.ask(cmd="ask", text="Compare these two laptops.")
+        self.assertSoon(lambda: self.threads.started)
+        self.ask(cmd="ask", text="The cheaper ones, I meant.", **{"continue": True})
+        self.assertSoon(lambda: "Passing your correction on" in self.desk.pill.shown)
+        self.assertEqual(self.threads.continued, [])
+        self.threads.answering.set()
+        self.assertSoon(lambda: self.threads.continued)
+        self.assertEqual(self.threads.continued[0][1], "The cheaper ones, I meant.")
+
+    def test_stop_ends_the_turn_the_voice_and_the_typing(self):
+        self.threads.answering.clear()
+        self.ask(cmd="ask", text="Compare these two laptops.")
+        self.assertSoon(lambda: self.ask(cmd="status")["assistant_working"])
+        self.assertEqual(self.ask(cmd="status")["assistant"]["said"], "Compare these two laptops.")
+        self.ask(cmd="stop")
+        self.assertSoon(lambda: not self.ask(cmd="status")["assistant_working"])
+        self.assertSoon(lambda: "Stopped" in self.desk.pill.shown)
+        self.assertTrue(self.speaker.stopped and self.typer.cancelled and self.desk.refused)
+        refused = self.ask(
+            cmd="hook", event="UserPromptSubmit", prompt=self.threads.started[0], session_id="1"
+        )
+        self.assertTrue(refused["ok"])
+        self.threads.answering.set()
+        self.assertFalse(wait_until(lambda: "All done." in self.desk.pill.shown, seconds=0.2))
+
+
+class AnsweringTheSocket(RunningDaemon):
+    def test_status(self):
+        status = self.ask(cmd="status")
+        self.assertEqual(status["headline"], "🟢 Ready · GPU (large-v3)")
+        self.assertEqual((status["gpu"], status["cpu"], status["active"]), ("ready", "off", "gpu"))
+        self.assertEqual((status["recording"], status["stage"], status["pending"]), (False, "", 0))
+        self.assertEqual((status["last"], status["assistant"], status["shortcut_errors"]), (None, None, {}))
+        self.assertEqual(paths.SOCKET.stat().st_mode & 0o777, 0o600)
+
+    def test_the_locked_screen_keeps_hands_and_eyes_away(self):
+        self.desk.is_locked = True
+        refusal = {"ok": False, "error": "the screen is locked: the user has to unlock it first"}
+        for message in (
+            {"cmd": "open_url", "url": "https://kde.org"},
+            {"cmd": "screen"},
+            {"cmd": "act", "steps": []},
+        ):
+            with self.subTest(message["cmd"]):
+                self.assertEqual(self.ask(**message), refusal)
+        self.assertEqual(self.desk.opened, [])
+        self.assertTrue(self.ask(cmd="speak", text="Hello")["ok"])
+
+    def test_a_page_opened_with_a_look_after(self):
+        reply = self.ask(cmd="open_url", url="https://kde.org", look_after="main", look_delay=0)
+        self.assertEqual(self.desk.opened, ["https://kde.org"])
+        self.assertEqual(reply["shots"][0]["path"], "/shots/main.png")
+
+    def test_routines_are_kept_in_their_file(self):
+        steps = [{"action": "open_url", "url": "https://kde.org"}]
+        self.assertTrue(self.ask(cmd="routine", op="save", name="Morning", steps=steps)["ok"])
+        self.assertTrue(paths.ROUTINES_FILE.exists())
+        self.assertTrue(self.ask(cmd="routine", op="run", name="morning")["ok"])
+        self.assertEqual(self.desk.opened, ["https://kde.org"])
+        unknown = self.ask(cmd="routine", op="run", name="evening")
+        self.assertEqual(unknown["error"], "there is no routine “evening”. There are: Morning")
+
+    def test_a_file_is_transcribed_but_not_typed(self):
+        recording = self.folder / "recording.f32"
+        np.zeros(RATE, dtype=np.float32).tofile(recording)
+        self.backend.hears = "From a file."
+        self.assertEqual(self.ask(cmd="transcribe", path=str(recording))["text"], "From a file.")
+        self.assertIn("error", self.ask(cmd="transcribe", path="/nowhere.wav"))
+        self.assertEqual(self.typer.typed, [])
+
+    def test_quit(self):
+        self.ask(cmd="quit")
+        self.assertSoon(lambda: self.application.quit.called)
+        self.assertFalse(paths.SOCKET.exists())
+
+
+class ChangingSettings(RunningDaemon):
+    def test_only_what_changed_is_set_up_again(self):
+        self.write_settings("sound_volume = 0.9\ngpu_model = 'small'\nshortcut_dictate = 'Meta+Z'\n")
+        self.ask(cmd="reload")
+        self.assertSoon(lambda: self.sounds.volumes[-1] == 0.9)
+        self.assertSoon(lambda: self.shortcuts.applied[-1]["dictate"] == "Meta+Z")
+        self.assertEqual(self.backend.unloaded, ["the model's settings changed: it will be loaded again"])
+        self.assertEqual(self.desk.screens_read, 0)
+
+    def test_an_unreadable_file_changes_nothing(self):
+        paths.CONFIG_FILE.write_text("sound_volume = ")
+        self.ask(cmd="reload")
+        self.assertFalse(wait_until(lambda: len(self.sounds.volumes) > 1, seconds=0.1))
+
+    def test_a_switch_in_the_menu_is_written_down(self):
+        self.daemon.menu.rebuild()
+        label = i18n.tr("The assistant sees the screen")
+        switch = next(action for action in self.daemon.menu.actions() if action.text() == label)
+        self.assertTrue(switch.isChecked())
+        switch.trigger()
+        self.assertFalse(config.load()[0].screen_share)
+        self.assertIn("switched the screen view off", self.ask(cmd="screen")["error"])
+
+
+class TalkingToT3(InTemporaryFolder):
+    def setUp(self) -> None:
+        super().setUp()
+        self.replace(threads, "LAST_THREAD_FILE", self.folder / "state/assistant.json")
+        self.replace(t3, "command", lambda _settings: ([str(self.folder / "t3")], dict(os.environ)))
+        self.settings = config.Config(
+            assistant_project=str(self.folder), assistant_options=["effort=low", "nonsense"]
+        )
+        self.threads = threads.Threads(self.settings)
+
+    def answer(self, output: str, code: int = 0) -> None:
+        script = f'#!/bin/sh\necho "$@" > {self.folder}/arguments\ncat > {self.folder}/message\n'
+        stream = 1 if code == 0 else 2
+        (self.folder / "t3").write_text(f"{script}echo '{output}' >&{stream}\nexit {code}\n")
+        (self.folder / "t3").chmod(0o755)
+
+    def test_a_started_thread_is_the_last_one(self):
+        self.assertIsNone(self.threads.last())
+        self.answer('{"threadId": "abc", "reply": "Hello."}')
+        self.assertEqual(self.threads.start("Say hello."), "Hello.")
+        self.assertEqual((self.folder / "message").read_text(), "Say hello.")
+        arguments = (self.folder / "arguments").read_text()
+        self.assertIn("thread start --json --wait --generate-title --provider", arguments)
+        self.assertIn(f"--option effort=low {self.folder} -", arguments)
+        self.assertEqual(self.threads.last(), "abc")
+
+    def test_a_thread_is_continued(self):
+        self.answer('{"reply": "Again."}')
+        self.assertEqual(self.threads.continue_with("abc", "Once more."), "Again.")
+        self.assertEqual((self.folder / "arguments").read_text(), "thread send --json --wait abc -\n")
+
+    def test_what_t3_says_when_it_refuses(self):
+        self.answer("no such model", code=1)
+        with self.assertLogs("skylark", "ERROR"), self.assertRaises(threads.SendError) as refused:
+            self.threads.start("Say hello.")
+        self.assertTrue(refused.exception.rejected_by_t3)
+        self.assertEqual(refused.exception.reason, "no such model")
+
+    def test_no_t3_at_all(self):
+        with self.assertRaises(threads.SendError) as failed:
+            self.threads.start("Say hello.")
+        self.assertFalse(failed.exception.rejected_by_t3)
+
+
+class Surviving(InTemporaryFolder):
+    def test_an_error_in_a_slot_is_logged_and_life_goes_on(self):
+        self.replace(sys, "excepthook", sys.excepthook)
+        survive_errors_in_qt_slots()
+        later: list[str] = []
+        with self.assertLogs("skylark", "CRITICAL") as logged:
+            QTimer.singleShot(0, lambda: later[0])
+            QTimer.singleShot(1, lambda: later.append("alive"))
+            self.assertTrue(wait_until(lambda: later))
+        self.assertIn("IndexError", logged.output[0])
+
+
+class Tooltip(unittest.TestCase):
+    def test_after_a_dictation_in_every_language(self):
         self.addCleanup(i18n.use, i18n.current())
-        for code in languages.available():
-            i18n.use(code)
-            for last, shown in (({"text": "Hello.", "backend": "gpu", "model": "large-v3", "wait_ms": 700}, "Hello."), ({"text": ""}, ""),
-                                ({"error": "x"}, ""), (None, "")):
-                me = SimpleNamespace(backend=SimpleNamespace(status=lambda: SimpleNamespace(note="")), headline=lambda: "Ready",
-                                     recorder=None, last=last)
-                self.assertIn(shown, Daemon.tooltip(me))
+        heard = {"text": "Hello.", "backend": "gpu", "model": "large-v3", "wait_ms": 700}
+        for language in languages.available():
+            i18n.use(language)
+            for last, shown in ((heard, "Hello."), ({"text": ""}, ""), ({"error": "x"}, ""), (None, "")):
+                with self.subTest(language, last=last):
+                    self.assertIn(shown, self.tooltip(last))
+
+    @staticmethod
+    def tooltip(last: dict[str, Any] | None) -> str:
+        overview = partial(Overview, backend=FakeBackend(), voice=FakeSpeaker(), turns=None, hud=None)
+        return overview(
+            dictation=SimpleNamespace(current=None, recording=False, paused=False),
+            transcriber=SimpleNamespace(stage=Stage.IDLE),
+            history=SimpleNamespace(last=last),
+            shortcuts=None,
+        ).tooltip()
+
+
+if __name__ == "__main__":
+    unittest.main()

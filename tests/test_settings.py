@@ -1,168 +1,124 @@
-"""python3 -m unittest discover -s tests"""
-
-import json
-import os
-import sys
-import tempfile
 import tomllib
 import unittest
-from pathlib import Path
-from unittest import mock
+from typing import Any
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-from skylark import paths
-from skylark import config  # noqa: E402
-from skylark.speech import gpu  # noqa: E402
-from skylark import i18n  # noqa: E402
-from skylark.input import shortcuts  # noqa: E402
-from skylark.assistant import t3  # noqa: E402
-from skylark.assistant import turns  # noqa: E402
+from skylark import config, i18n, paths
+from tests.temporary import InTemporaryFolder
 
-FILE = """# top
-language = "pl"  # spoken
+FILE = """
+language = "pl"
 vocabulary = [
   "a [b]",
   "c",
 ]
-# about speed
 tts_speed = 2.0
 
-# My pages.
 [places]
-# kept
 "Home" = "https://home.example/"
-
-[other]
-x = 1
 """
 
 
-class Write(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.real = Path(tmp.name) / "real.toml"
-        self.real.write_text(FILE)
-        link = Path(tmp.name) / "config.toml"
-        link.symlink_to(self.real)
-        for name, value in (("CONFIG_FILE", link), ("CONFIG_DIR", Path(tmp.name))):
-            p = mock.patch.object(config, name, value)
-            p.start()
-            self.addCleanup(p.stop)
+class SettingsFile(InTemporaryFolder):
+    def setUp(self) -> None:
+        super().setUp()
+        self.replace(paths, "CONFIG_FILE", self.folder / "skylark/config.toml")
 
-    def data(self):
-        return tomllib.loads(self.real.read_text())
+    def store(self, text: str) -> None:
+        paths.CONFIG_FILE.parent.mkdir(exist_ok=True)
+        paths.CONFIG_FILE.write_text(text)
 
-    def test_changes_one_value_and_keeps_the_rest(self):
-        before = self.data()
-        config.write("tts_speed", 1.25)
-        self.assertEqual(self.data(), before | {"tts_speed": 1.25})
-        for comment in ("# top", "# about speed", "# My pages.", "# kept"):
-            self.assertIn(comment, self.real.read_text())
-        self.assertTrue(paths.CONFIG_FILE.is_symlink())
+    def stored(self) -> dict[str, Any]:
+        return tomllib.loads(paths.CONFIG_FILE.read_text())
 
-    def test_replaces_a_list_over_several_lines(self):
-        config.write("vocabulary", ['z "q"', "ż]"])
-        self.assertEqual(self.data()["vocabulary"], ['z "q"', "ż]"])
-        self.assertEqual(self.data()["tts_speed"], 2.0)
 
-    def test_a_new_setting_goes_above_the_tables(self):
+class Load(SettingsFile):
+    def test_no_file_means_the_defaults(self) -> None:
+        self.assertEqual(config.load(), (config.Config(), None))
+
+    def test_values_replace_the_defaults(self) -> None:
+        self.store(FILE)
+        expected = config.Config(
+            language="pl", vocabulary=["a [b]", "c"], tts_speed=2, places={"Home": "https://home.example/"}
+        )
+        self.assertEqual(config.load(), (expected, None))
+
+    def test_unknown_settings_are_reported_and_the_rest_works(self) -> None:
+        self.store('zebra = 1\nhud = false\napple = 2\nui_language = "en"\n')
+        loaded, problem = config.load()
+        self.assertFalse(loaded.hud)
+        self.assertTrue(problem.readable)
+        self.assertEqual(str(problem), "unknown settings: apple, zebra")
+
+    def test_a_broken_file_gives_the_defaults(self) -> None:
+        self.store("hud = ")
+        loaded, problem = config.load()
+        self.assertEqual(loaded, config.Config())
+        self.assertFalse(problem.readable)
+        self.assertIn(str(paths.CONFIG_FILE), str(problem))
+
+    def test_the_language_of_the_program_is_used(self) -> None:
+        self.store('ui_language = "pl"\n')
+        config.load()
+        self.assertEqual(i18n.current(), "pl")
+
+
+class Write(SettingsFile):
+    def test_the_first_setting_makes_the_file(self) -> None:
         config.write("hud", False)
-        self.assertIs(self.data()["hud"], False)
-        self.assertLess(self.real.read_text().index("hud"), self.real.read_text().index("# My pages."))
+        self.assertEqual(self.stored(), {"hud": False})
 
-    def test_table(self):
-        config.write_table("places", {"Poczta": "https://p.example/", 'a "b"': "https://q.example/"})
-        self.assertEqual(self.data()["places"], {"Poczta": "https://p.example/", 'a "b"': "https://q.example/"})
-        self.assertEqual(self.data()["other"], {"x": 1})
-        self.assertIn("# kept", self.real.read_text())
-        config.write_table("places", {})
-        self.assertEqual(self.data()["places"], {})
+    def test_changes_one_value_and_keeps_the_rest(self) -> None:
+        self.store(FILE + "[unknown]\nx = 1\n")
+        before = self.stored()
+        config.write("tts_speed", 1.25)
+        self.assertEqual(self.stored(), before | {"tts_speed": 1.25})
 
-    def test_the_example_takes_every_setting(self):
-        self.real.write_text(config.EXAMPLE.read_text())
-        default = config.Config()
-        for key in config.Config.__dataclass_fields__:
-            if key != "places":
-                config.write(key, getattr(default, key))
-        config.write_table("places", {"x": "y"})
-        cfg, err = config.load()
-        self.assertIsNone(err)
-        self.assertEqual(cfg, config.Config(places={"x": "y"}))
+    def test_a_link_stays_a_link(self) -> None:
+        self.store("")
+        real = self.folder / "real.toml"
+        paths.CONFIG_FILE.rename(real)
+        paths.CONFIG_FILE.symlink_to(real)
+        config.write("hud", False)
+        self.assertTrue(paths.CONFIG_FILE.is_symlink())
+        self.assertEqual(real.read_text(), "hud = false\n")
 
+    def test_the_file_keeps_its_permissions(self) -> None:
+        self.store("")
+        paths.CONFIG_FILE.chmod(0o600)
+        config.write("hud", False)
+        self.assertEqual(paths.CONFIG_FILE.stat().st_mode & 0o777, 0o600)
 
-class Providers(unittest.TestCase):
-    def test_reads_t3s_lists(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"T3CODE_HOME": tmp}):
-            caches = Path(tmp) / "caches"
-            caches.mkdir()
-            model = {"slug": "m1", "name": "Model 1", "isDefault": True, "capabilities": {"optionDescriptors": [
-                {"id": "effort", "label": "Effort", "type": "select", "options": [{"id": "low"}, {"id": "high", "isDefault": True}]},
-                {"id": "fast", "type": "boolean", "currentValue": False}]}}
-            for name, d in {"a": {"enabled": True, "instanceId": "codex", "driver": "codex", "status": "ready", "models": [model]},
-                            "b": {"enabled": True, "instanceId": "claudeAgent", "driver": "claudeAgent", "status": "error", "models": [model]},
-                            "off": {"enabled": False, "instanceId": "x", "models": [model]}, "odd": [1]}.items():
-                (caches / f"{name}.json").write_text(json.dumps(d))
-            (caches / "broken.json").write_text("{")
-            claude, codex = t3.providers()
-        self.assertEqual((claude["id"], claude["hooks"], claude["ready"]), ("claudeAgent", True, False))
-        self.assertEqual((codex["id"], codex["hooks"], codex["ready"]), ("codex", False, True))
-        self.assertEqual([(o["id"], o["default"]) for o in codex["models"][0]["options"]], [("effort", "high"), ("fast", "false")])
+    def test_a_broken_file_is_not_overwritten(self) -> None:
+        self.store("hud = ")
+        with self.assertRaises(ValueError):
+            config.write("hud", False)
+        self.assertEqual(paths.CONFIG_FILE.read_text(), "hud = ")
 
+    def test_special_characters(self) -> None:
+        words = ['z "q"', "ż]", "back\\slash", "two\nlines", "# no comment"]
+        places = {
+            word: f"https://{number}.example/" for number, word in enumerate([*words, "a.b", "", "Zürich"])
+        }
+        config.write("vocabulary", words)
+        config.write("places", places)
+        self.assertEqual(self.stored(), {"vocabulary": words, "places": places})
 
-class Keys(unittest.TestCase):
-    def test_key_code(self):
-        self.assertEqual(shortcuts.key_code("Meta+Alt+Space"), 0x10000000 | 0x08000000 | 0x20)
-        self.assertEqual(shortcuts.key_code("Ctrl+F9"), 0x04000000 | 0x01000038)
-        for text in ("", "nonsense", "Ctrl+K, Ctrl+B"):
-            self.assertEqual(shortcuts.key_code(text), 0, text)
+    def test_the_places_stay_last(self) -> None:
+        self.store(FILE)
+        config.write("hud", False)
+        text = paths.CONFIG_FILE.read_text()
+        self.assertLess(text.index("hud"), text.index("[places]"))
+        self.assertEqual(self.stored()["places"], {"Home": "https://home.example/"})
+        config.write("places", {})
+        self.assertEqual(self.stored()["places"], {})
 
-
-class Nvidia(unittest.TestCase):
-    def test_memory_from_nvidia_smi(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp) / "nvidia-smi"
-            fake.write_text("#!/bin/sh\necho '2048, 12288'\n")
-            fake.chmod(0o755)
-            real = Path.exists
-            with mock.patch.dict(os.environ, {"PATH": f"{tmp}:{os.environ['PATH']}"}), \
-                    mock.patch.object(Path, "exists", lambda p: False if str(p) == "/dev/kfd" else real(p)):
-                self.assertEqual(gpu.vram_gb(), (2.0, 12.0))
-                self.assertEqual(gpu.runtime(), "venv")
-
-    def test_libraries_in_the_venv(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            python = Path(tmp) / "bin/python"
-            self.assertIsNone(gpu.cuda_env(python))
-            for lib in ("cublas", "cudnn"):
-                (Path(tmp) / f"lib/python3.12/site-packages/nvidia/{lib}/lib").mkdir(parents=True)
-            self.assertIn("nvidia/cublas/lib", gpu.cuda_env(python)["LD_LIBRARY_PATH"])
-
-
-class WithoutHooks(unittest.TestCase):
-    """An agent that reports nothing (Codex) hears the user through its desktop tools."""
-
-    def test_stop_and_correction(self):
-        i18n.use("en")
-        steps = []
-        ts = turns.Turns(on_step=lambda _t, step: steps.append(step))
-        self.assertIsNone(ts.tool("open_url", {"url": "https://a.example"}))
-        turn = ts.start("otwórz", "otwórz")
-        self.assertIsNone(ts.tool("open_url", {"url": "https://a.example"}))
-        self.assertEqual(steps, ["Opening a page: a.example"])
-        ts.correct("nie to")
-        self.assertIn("nie to", ts.tool("open_url", {}))
-        self.assertIsNone(ts.tool("open_url", {}))
-        ts.halt()
-        self.assertIn("stop", ts.tool("open_url", {}))
-        self.assertEqual(ts.finish(turn), [])
-
-    def test_a_turn_with_hooks_is_left_to_them(self):
-        ts = turns.Turns()
-        ts.start("otwórz", "otwórz")
-        ts.hook({"event": "UserPromptSubmit", "session": "s", "prompt": "otwórz"})
-        ts.correct("nie to")
-        self.assertIsNone(ts.tool("open_url", {}))
+    def test_every_setting_survives(self) -> None:
+        changed = config.Config(
+            ui_language="en", places={"x": "y"}, vocabulary=["a"], idle_unload_minutes=0.5
+        )
+        for name in config.setting_names():
+            config.write(name, getattr(changed, name))
+        self.assertEqual(config.load(), (changed, None))
 
 
 if __name__ == "__main__":

@@ -1,149 +1,138 @@
-"""Is the GPU free for dictation? VRAM, other ROCm (KFD) processes, a shared GPU lock file.
-
-Two ways to run on a GPU: AMD in a podman container (docker/whisper), NVIDIA in the CPU's own venv,
-whose CTranslate2 wheel knows CUDA (it needs the cuBLAS and cuDNN wheels: ``install.sh --gpu``).
-
-Never run GPU work alongside other GPU work: dictation loads on the GPU only
-when no other compute process holds /dev/kfd and the lock file (``gpu_lock``) is free, and it leaves the
-GPU as soon as one shows up. Games don't use KFD; for them the VRAM check is what counts.
-"""
-
-from __future__ import annotations
-
+import functools
 import os
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from skylark.i18n import tr
 
-KFD_PROCS = Path("/sys/class/kfd/kfd/proc")
+_ROCM_DEVICE = Path("/dev/kfd")
+_ROCM_PROCESSES = Path("/sys/class/kfd/kfd/proc")
+_GRAPHICS_CARDS = Path("/sys/class/drm")
+_LOCK_TABLE = Path("/proc/locks")
+_NO_LOCK = Path()
+_IMAGE_REMEMBERED_SECONDS = 300
+_image_checks: dict[str, tuple[float, bool]] = {}
 
 
-def _drm_card() -> Path | None:
-    for card in sorted(Path("/sys/class/drm").glob("card[0-9]*")):
-        dev = card / "device"
-        if (dev / "mem_info_vram_total").exists():
-            return dev
-    return None
+class Memory(NamedTuple):
+    used: float
+    total: float
 
-
-CARD = _drm_card()
+    @property
+    def free(self) -> float:
+        return self.total - self.used
 
 
 def runtime(wanted: str = "auto") -> str | None:
-    """How to reach the GPU here: "podman" (AMD), "venv" (NVIDIA) or None."""
     if wanted in ("podman", "venv"):
         return wanted
-    if Path("/dev/kfd").exists():
+    if _ROCM_DEVICE.exists():
         return "podman"
     return "venv" if shutil.which("nvidia-smi") else None
 
 
+def obstacle(needed_gb: float, reserve_gb: float, lock: Path, own_pids: set[int]) -> str | None:
+    if others := rocm_pids() - own_pids:
+        return tr("the GPU is busy with something else ({names})", names=process_names(others))
+    if lock_held(lock):
+        return tr("another GPU job is running (gpu_lock)")
+    memory = vram_gb()
+    if memory and memory.free < needed_gb + reserve_gb:
+        return tr("too little free VRAM ({free:.1f} of {total:.0f} GB)", free=memory.free, total=memory.total)
+    return None
+
+
+def vram_gb() -> Memory | None:
+    if not _ROCM_DEVICE.exists() and shutil.which("nvidia-smi"):
+        return _nvidia_memory()
+    return _amd_memory()
+
+
 def cuda_env(python: Path) -> dict[str, str] | None:
-    """The environment in which the venv's CTranslate2 finds NVIDIA's libraries; None = not installed."""
-    libs = [str(p) for p in python.parent.parent.glob("lib*/python3*/site-packages/nvidia/*/lib") if p.is_dir()]
-    if not any("cublas" in p for p in libs):
+    packages = python.parent.parent.glob("lib*/python3*/site-packages/nvidia/*/lib")
+    libraries = [str(path) for path in packages if path.is_dir()]
+    if not any("cublas" in path for path in libraries):
         return None
-    return {**os.environ, "LD_LIBRARY_PATH": ":".join([*libs, *filter(None, [os.environ.get("LD_LIBRARY_PATH")])])}
+    inherited = os.environ.get("LD_LIBRARY_PATH")
+    return {**os.environ, "LD_LIBRARY_PATH": ":".join([*libraries, *([inherited] if inherited else [])])}
 
 
-def _nvidia_vram() -> tuple[float, float] | None:
+def image_exists(image: str) -> bool:
+    checked_at, exists = _image_checks.get(image, (0.0, False))
+    if image in _image_checks and time.monotonic() - checked_at < _IMAGE_REMEMBERED_SECONDS:
+        return exists
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=5).stdout
-        used, total = (float(x) for x in out.splitlines()[0].split(","))
-    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
-        return None
-    return used / 1024, total / 1024
+        exists = subprocess.run(["podman", "image", "exists", image], timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        exists = False
+    _image_checks[image] = (time.monotonic(), exists)
+    return exists
 
 
-def vram_gb() -> tuple[float, float] | None:
-    """(used, total) VRAM in GB, or None when no card tells."""
-    if not Path("/dev/kfd").exists() and shutil.which("nvidia-smi"):
-        return _nvidia_vram()
-    if CARD is None:
-        return None
+def rocm_pids() -> set[int]:
     try:
-        used = int((CARD / "mem_info_vram_used").read_text())
-        total = int((CARD / "mem_info_vram_total").read_text())
-    except (OSError, ValueError):
-        return None
-    return used / 2**30, total / 2**30
-
-
-def kfd_pids() -> set[int]:
-    """PIDs of the processes that hold the ROCm compute device."""
-    try:
-        return {int(p.name) for p in KFD_PROCS.iterdir() if p.name.isdigit()}
+        return {int(process.name) for process in _ROCM_PROCESSES.iterdir() if process.name.isdigit()}
     except OSError:
         return set()
 
 
-def process_name(pid: int) -> str:
-    try:
-        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        return " ".join(c.decode(errors="replace") for c in cmd[:3] if c)[:80] or f"pid {pid}"
-    except OSError:
-        return f"pid {pid}"
+def process_names(pids: set[int]) -> str:
+    return ", ".join(_process_name(pid) for pid in sorted(pids))
 
 
 def lock_held(path: Path) -> bool:
-    """Someone holds a flock on ``path`` (read from /proc/locks: testing it would take it)."""
-    if path == Path():  # gpu_lock = ""
+    if path == _NO_LOCK:
         return False
     try:
-        st = path.stat()
+        inode = path.stat().st_ino
+        locks = _LOCK_TABLE.read_text().splitlines()
     except OSError:
         return False
-    # WHY: on btrfs stat's st_dev (a subvolume's) differs from the one /proc/locks prints: match the inode.
-    suffix = f":{st.st_ino}"
+    return any(_is_flock_on_inode(lock.split(), inode) for lock in locks)
+
+
+def _is_flock_on_inode(lock: list[str], inode: int) -> bool:
+    return "FLOCK" in lock and any(field.count(":") == 2 and field.endswith(f":{inode}") for field in lock)
+
+
+def _process_name(pid: int) -> str:
+    unnamed = f"pid {pid}"
     try:
-        for line in Path("/proc/locks").read_text().splitlines():
-            parts = line.split()
-            if "FLOCK" in parts and any(x.endswith(suffix) and x.count(":") == 2 for x in parts):
-                return True
+        arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
     except OSError:
-        pass
-    return False
+        return unnamed
+    return (
+        " ".join(argument.decode(errors="replace") for argument in arguments[:3] if argument)[:80] or unnamed
+    )
 
 
-_image_cache: dict[str, tuple[float, bool]] = {}
-
-
-def image_exists(image: str) -> bool:
-    """``podman image exists``, remembered for 5 minutes (it is on the press path)."""
-    hit = _image_cache.get(image)
-    if hit and time.monotonic() - hit[0] < 300:
-        return hit[1]
+def _nvidia_memory() -> Memory | None:
+    query = ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"]
     try:
-        ok = subprocess.run(["podman", "image", "exists", image], timeout=10).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        ok = False
-    _image_cache[image] = (time.monotonic(), ok)
-    return ok
+        answer = subprocess.run(query, capture_output=True, text=True, timeout=5).stdout
+        used, total = (float(megabytes) / 1024 for megabytes in answer.splitlines()[0].split(","))
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+    return Memory(used, total)
 
 
-@dataclass
-class Verdict:
-    ok: bool
-    reason: str
+def _amd_memory() -> Memory | None:
+    card = _amd_card()
+    if card is None:
+        return None
+    try:
+        used, total = (
+            int((card / f"mem_info_vram_{what}").read_text()) / 2**30 for what in ("used", "total")
+        )
+    except (OSError, ValueError):
+        return None
+    return Memory(used, total)
 
 
-def check(need_gb: float, reserve_gb: float, lock: Path, own_pids: set[int] = frozenset()) -> Verdict:
-    """May dictation load a model of ``need_gb`` on the GPU now?"""
-    foreign = kfd_pids() - set(own_pids)
-    if foreign:
-        names = ", ".join(process_name(p) for p in sorted(foreign))
-        return Verdict(False, tr("the GPU is busy with something else ({names})", names=names))
-    if lock_held(lock):
-        return Verdict(False, tr("another GPU job is running (gpu_lock)"))
-    v = vram_gb()
-    if v is not None:
-        used, total = v
-        free = total - used
-        if free < need_gb + reserve_gb:
-            return Verdict(False, tr("too little free VRAM ({free:.1f} of {total:.0f} GB)", free=free, total=total))
-    return Verdict(True, tr("the GPU is free"))
+@functools.cache
+def _amd_card() -> Path | None:
+    devices = (card / "device" for card in sorted(_GRAPHICS_CARDS.glob("card[0-9]*")))
+    return next((device for device in devices if (device / "mem_info_vram_total").exists()), None)

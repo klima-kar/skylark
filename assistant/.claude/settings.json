@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/python3 -IS \"$CLAUDE_PROJECT_DIR/../skylark/hook.py\" 2>/dev/null || true",
+            "command": "\"$CLAUDE_PROJECT_DIR/../bin/skylark\" hook 2>/dev/null || true",
             "timeout": 5
           }
         ]
@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/python3 -IS \"$CLAUDE_PROJECT_DIR/../skylark/hook.py\" 2>/dev/null || true",
+            "command": "\"$CLAUDE_PROJECT_DIR/../bin/skylark\" hook 2>/dev/null || true",
             "timeout": 60
           }
         ]
@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/python3 -IS \"$CLAUDE_PROJECT_DIR/../skylark/hook.py\" 2>/dev/null || true",
+            "command": "\"$CLAUDE_PROJECT_DIR/../bin/skylark\" hook 2>/dev/null || true",
             "timeout": 5
           }
         ]

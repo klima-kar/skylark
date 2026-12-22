@@ -1,71 +1,81 @@
 import QtQuick
 import QtQuick.Layouts
 
-// One setting: its name, a line of explanation, the control on the right (below when `below`, or when it
-// would leave the text too little room).
 Item {
-    id: r
-    property var theme: app.theme
+    id: setting
+
+    default property alias control: slot.data
     property string title: ""
     property string note: ""
-    property string code: ""  // something to copy: a command
-    property bool below: false
-    property bool bad: false
-    readonly property bool stacked: below || slot.childrenRect.width > (width - 36) * 0.56
-    default property alias control: slot.data
+    property string command: ""
+    property bool failed: false
+    property bool controlBelow: false
+    readonly property bool controlTooWide: slot.childrenRect.width > grid.width * 0.56
+    readonly property bool stacked: controlBelow || controlTooWide
+    readonly property bool firstInGroup: y <= 1
+
     Layout.fillWidth: true
     implicitHeight: grid.implicitHeight + 28
-    // The first row of a panel has nothing to be parted from.
+
     Rectangle {
-        width: parent.width - 36; x: 18; height: 1; color: r.theme.line
-        visible: r.y > 1
+        x: 18
+        width: grid.width
+        height: 1
+        visible: !setting.firstInGroup
+        color: theme.divider
     }
+
     GridLayout {
         id: grid
-        x: 18; y: 14; width: parent.width - 36
-        columns: r.stacked ? 1 : 2
-        columnSpacing: 24; rowSpacing: 10
+
+        x: 18
+        y: 14
+        width: parent.width - 36
+        columns: setting.stacked ? 1 : 2
+        columnSpacing: 24
+        rowSpacing: 10
+
         ColumnLayout {
             Layout.fillWidth: true
-            visible: !!r.title || !!r.note
+            visible: !!setting.title || !!setting.note
             spacing: 3
-            Text {
-                Layout.fillWidth: true; visible: !!r.title
-                text: r.title; color: r.theme.ink; font.weight: Font.Medium; wrapMode: Text.WordWrap; textFormat: Text.PlainText
+
+            WrappedText {
+                visible: !!setting.title
+                text: setting.title
+                textFormat: Text.PlainText
+                font.weight: Font.Medium
             }
-            Text {
-                Layout.fillWidth: true; visible: !!r.note
-                text: r.note; color: r.bad ? r.theme.bad : r.theme.soft
-                font.pixelSize: 13; lineHeight: 1.15; wrapMode: Text.WordWrap; textFormat: Text.PlainText
+
+            WrappedText {
+                visible: !!setting.note
+                text: setting.note
+                textFormat: Text.PlainText
+                color: setting.failed ? theme.bad : theme.faintText
+                font.pixelSize: 13
+                lineHeight: 1.15
             }
+
             Loader {
-                Layout.fillWidth: true; Layout.topMargin: 6
-                active: !!r.code; visible: active
-                sourceComponent: RowLayout {
-                    spacing: 8
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: Math.max(36, line.implicitHeight + 16); radius: 8; color: r.theme.field
-                        TextEdit {
-                            id: line
-                            x: 12; width: parent.width - 24; anchors.verticalCenter: parent.verticalCenter
-                            // A command starts with a small letter or a dot; "System Settings → …" is a way, not a command.
-                            font.family: /^[a-z.~\/]/.test(r.code) ? app.mono : Qt.application.font.family
-                            font.pixelSize: 13; text: r.code; color: r.theme.ink; wrapMode: Text.Wrap; textFormat: Text.PlainText
-                            readOnly: true; selectByMouse: true; selectionColor: r.theme.accent; selectedTextColor: r.theme.accentInk
-                        }
-                    }
-                    Btn { text: qsTr("Copy"); onClicked: app.copy(r.code) }
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                active: !!setting.command
+                visible: active
+
+                sourceComponent: CopyableCommand {
+                    command: setting.command
                 }
             }
         }
+
         Item {
             id: slot
-            Layout.alignment: r.stacked ? Qt.AlignLeft : Qt.AlignRight | Qt.AlignVCenter
-            Layout.fillWidth: r.stacked
-            visible: children.length > 0
+
+            Layout.alignment: setting.stacked ? Qt.AlignLeft : Qt.AlignRight | Qt.AlignVCenter
+            Layout.fillWidth: setting.stacked
             implicitWidth: childrenRect.width
             implicitHeight: childrenRect.height
+            visible: children.length > 0
         }
     }
 }

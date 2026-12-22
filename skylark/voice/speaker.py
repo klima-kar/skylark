@@ -1,224 +1,181 @@
-"""Speech: what the assistant passes to its ``speak`` tool, read aloud with Piper (CPU, local).
-
-``Speaker.say(text)`` cleans the text for speech (no markdown, links or paths), synthesizes it in a
-persistent Piper worker and plays it with pw-play.
-``stop()`` silences it at once (a new button press calls it: barge-in).
-"""
-
-from __future__ import annotations
-
+import itertools
 import json
 import logging
 import os
-import re
 import signal
 import subprocess
 import threading
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
-from skylark.paths import RUNTIME_DIR, STATE_DIR
 from skylark.i18n import tr
+from skylark.paths import STATE_DIR
+from skylark.voice.speech_text import plain_speech
 
 log = logging.getLogger("skylark.tts")
 
-WORKER = Path(__file__).with_name("piper_worker.py")
-MAX_CHARS = 12000  # an article read on request
+_WORKER = Path(__file__).with_name("piper_worker.py")
+_LONGEST_TEXT = 12000
+_SLOWEST_SPEED = 0.5
+_GAIN_AT_FULL_VOLUME = 0.28
+
+Message = dict[str, Any]
 
 
-def plain_speech(text: str) -> str:
-    text = re.sub(r"```.*?```", " ", text, flags=re.S)
-    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)  # [label](url) -> label
-    text = re.sub(r"https?://\S+", " ", text)
-    text = re.sub(r"`([^`]*)`", r"\1", text)
-    text = re.sub(r"(?m)^\s*(?:[-*•]|\d+\.|#+)\s*", "", text)  # bullets, numbers, headings
-    text = re.sub(r"[*_~|>#]", "", text)
-    text = re.sub(r"(?:~|\.)?/(?:[\w.-]+/)+[\w.-]*", " ", text)  # file paths
-    text = re.sub(r"\b(?:mcp:)?[0-9a-f]{8}-[0-9a-f-]{27,}\b", " ", text)  # ids
-    text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\s+([,.;:!?])", r"\1", text)
-    text = re.sub(r",\s*(?=[,.;:!?])", "", text)
-    return text.strip()
-
-
-def first_paragraph(text: str, limit: int = 260) -> str:
-    """The gist of a written reply, for the screen or a spoken notice: its first paragraph, in whole
-    sentences where they fit."""
-    text = plain_speech(re.split(r"\n\s*\n|(?m:^\s*---+\s*$)", text.strip(), maxsplit=1)[0])
-    if len(text) <= limit:
-        return text
-    cut = text[:limit]
-    end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
-    return cut[: end + 1] if end > limit // 4 else cut.rsplit(" ", 1)[0] + "…"
-
-
-TTS_MAX_GAIN = 0.28  # WHY: Piper output is peak-normalized; full scale was far too loud
-
-
-def gain(level: float) -> float:
-    """Menu level 0–1 → playback gain. Quadratic, so the steps sound even: 60% = 0.10, 100% = 0.28."""
-    level = max(0.0, min(1.0, level))
-    return TTS_MAX_GAIN * level * level
+def gain(volume: float) -> float:
+    volume = max(0.0, min(1.0, volume))
+    return _GAIN_AT_FULL_VOLUME * volume * volume
 
 
 class Speaker:
     def __init__(self, python: Path, voice: Path) -> None:
         self.python = python
         self.voice = voice
-        self._proc: subprocess.Popen | None = None
-        self._player: subprocess.Popen | None = None
-        self._player_pid: int | None = None
-        self._streaming = False
-        self._stop_seq = 0
-        self._lock = threading.Lock()
-        self._n = 0
         self.speaking = False
         self.last_text = ""
         self.error: str | None = None
+        self._worker: subprocess.Popen | None = None
+        self._player: int | None = None
+        self._stops = 0
+        self._numbers = itertools.count(1)
+        self._lock = threading.Lock()
 
     def use(self, python: Path, voice: Path) -> None:
-        """Another voice, from the next sentence on."""
         self.stop()
         with self._lock:
             self.python, self.voice, self.error = python, voice, None
-            proc, self._proc = self._proc, None
-        if proc and proc.poll() is None:
-            proc.terminate()
-
-    def _worker(self) -> subprocess.Popen:
-        if self._proc and self._proc.poll() is None:
-            return self._proc
-        if not self.python.exists() or not self.voice.exists():
-            raise OSError(tr("Piper ({python}) or the voice ({voice}) is missing", python=self.python, voice=self.voice))
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        self._proc = subprocess.Popen(
-            [str(self.python), "-I", str(WORKER), "--voice", str(self.voice)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=open(STATE_DIR / "worker-tts.log", "w"), text=True, bufsize=1,
-        )
-        assert self._proc.stdout
-        ready = json.loads(self._proc.stdout.readline() or "{}")
-        if ready.get("event") != "ready":
-            raise OSError(tr("Piper did not start (worker-tts.log)"))
-        self._streaming = bool(ready.get("streaming"))
-        log.info("piper ready in %.2f s (%s, stream=%s)", ready.get("load_s", 0), self.voice.name, self._streaming)
-        return self._proc
+            if self._worker:
+                self._worker.terminate()
+            self._worker = None
 
     def warm(self) -> None:
         try:
             with self._lock:
-                self._worker()
-        except OSError as ex:
-            self.error = str(ex)
+                self._running_worker()
+        except (OSError, ValueError) as error:
+            self.error = str(error)
 
-    def _kill_pid(self, pid: int | None) -> None:
-        if pid is not None:
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except OSError:
-                pass
-
-    def say(self, text: str, speed: float, on_change=lambda: None, volume: float = 0.6,
-            after: bool = False) -> bool:
-        """Read ``text`` aloud (blocking until done or stopped). False if nothing was said.
-        ``after``: wait for what is being said now instead of cutting it off."""
-        text = plain_speech(text)[:MAX_CHARS]
+    def say(
+        self,
+        text: str,
+        speed: float,
+        on_change: Callable[[], None] = lambda: None,
+        volume: float = 0.6,
+        after: bool = False,
+    ) -> bool:
+        text = plain_speech(text)[:_LONGEST_TEXT]
         if not text:
             return False
         if not after:
             self.stop()
-        seq = self._stop_seq
+        stops = self._stops
         with self._lock:
-            if self._stop_seq != seq:  # stopped, or replaced, while it waited
+            if self._stops != stops:
                 return False
-            try:
-                proc = self._worker()
-                self._n += 1
-                assert proc.stdin and proc.stdout
-                if self._streaming:
-                    req = {
-                        "id": self._n,
-                        "text": text,
-                        "length_scale": 1.0 / max(0.5, speed),
-                        "volume": gain(volume),
-                    }
-                    proc.stdin.write(json.dumps(req) + "\n")
-                    proc.stdin.flush()
-                    self.last_text = text
-                    reply: dict = {}
-                    while True:
-                        raw = proc.stdout.readline()
-                        if not raw:
-                            raise OSError("Piper worker exited unexpectedly")
-                        msg = json.loads(raw)
-                        if msg.get("event") == "playing":
-                            pid = msg.get("pid")
-                            self._player_pid = pid
-                            if self._stop_seq != seq:
-                                self._kill_pid(pid)
-                            else:
-                                self.speaking = True
-                                on_change()
-                            continue
-                        reply = msg
-                        break
-                    self._player_pid = None
-                    if self.speaking:
-                        self.speaking = False
-                        on_change()
-                    if not reply.get("ok"):
-                        self.error = reply.get("error", "?")
-                        log.error("tts failed: %s", self.error)
-                        return False
-                    log.info("tts first %d ms (total %.1f s%s): %s",
-                             reply.get("first_ms", 0), reply.get("seconds", 0),
-                             ", stopped" if reply.get("stopped") else "", text[:80])
-                    return True
-                RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-                out = RUNTIME_DIR / f"tts-{self._n % 4}.wav"
-                proc.stdin.write(json.dumps({"id": self._n, "text": text, "out": str(out),
-                                             "length_scale": 1.0 / max(0.5, speed)}) + "\n")
-                proc.stdin.flush()
-                reply = json.loads(proc.stdout.readline() or "{}")
-            except (OSError, ValueError) as ex:
-                self._player_pid = None
-                if self.speaking:
-                    self.speaking = False
-                    on_change()
-                self.error = str(ex)
-                log.error("tts failed: %s", ex)
-                if self._proc:
-                    self._proc.kill()
-                return False
-            if not reply.get("ok"):
-                self.error = reply.get("error", "?")
-                log.error("tts failed: %s", self.error)
-                return False
-            log.info("tts %d ms for %.1f s of speech: %s", reply.get("ms", 0), reply.get("seconds", 0), text[:80])
-            self.last_text = text
-            self._player = subprocess.Popen(["pw-play", "--media-role", "Assistant", f"--volume={gain(volume):.4f}", str(out)],
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            player = self._player
-        self.speaking = True
-        on_change()
-        player.wait()
-        self.speaking = False
-        on_change()
-        return True
+            request = {
+                "id": next(self._numbers),
+                "text": text,
+                "length_scale": 1.0 / max(_SLOWEST_SPEED, speed),
+                "volume": gain(volume),
+            }
+            return self._read_aloud(request, stops, on_change)
 
     def stop(self) -> None:
-        self._stop_seq += 1
-        self._kill_pid(self._player_pid)
-        p = self._player
-        if p and p.poll() is None:
-            p.terminate()
+        self._stops += 1
+        _terminate(self._player)
 
     def close(self) -> None:
         self.stop()
-        if self._proc and self._proc.poll() is None:
-            try:
-                assert self._proc.stdin
-                self._proc.stdin.write('{"cmd": "quit"}\n')
-                self._proc.stdin.flush()
-            except OSError:
-                pass
-            self._proc.terminate()
+        if self._worker and self._worker.poll() is None:
+            with suppress(OSError):
+                _send(self._worker, {"cmd": "quit"})
+            self._worker.terminate()
+
+    def _read_aloud(self, request: Message, stops: int, on_change: Callable[[], None]) -> bool:
+        try:
+            worker = self._running_worker()
+            _send(worker, request)
+            self.last_text = request["text"]
+            reply = _receive(worker)
+            if reply.get("event") == "playing":
+                self._playing(reply["pid"], stops, on_change)
+                reply = _receive(worker)
+        except (OSError, ValueError) as error:
+            if self._worker:
+                self._worker.kill()
+            reply = {"error": str(error)}
+        self._finished(on_change)
+        return self._judge(reply)
+
+    def _playing(self, player: int, stops: int, on_change: Callable[[], None]) -> None:
+        self._player = player
+        if self._stops != stops:
+            _terminate(player)
+            return
+        self.speaking = True
+        on_change()
+
+    def _finished(self, on_change: Callable[[], None]) -> None:
+        self._player = None
+        if self.speaking:
+            self.speaking = False
+            on_change()
+
+    def _judge(self, reply: Message) -> bool:
+        if not reply.get("ok"):
+            self.error = reply.get("error", "?")
+            log.error("tts failed: %s", self.error)
+            return False
+        stopped = ", stopped" if reply["stopped"] else ""
+        beginning = self.last_text[:80]
+        log.info(
+            "tts first %d ms (total %.1f s%s): %s", reply["first_ms"], reply["seconds"], stopped, beginning
+        )
+        return True
+
+    def _running_worker(self) -> subprocess.Popen:
+        if self._worker is None or self._worker.poll() is not None:
+            self._worker = self._start_worker()
+        return self._worker
+
+    def _start_worker(self) -> subprocess.Popen:
+        if not self.python.exists() or not self.voice.exists():
+            raise OSError(
+                tr("Piper ({python}) or the voice ({voice}) is missing", python=self.python, voice=self.voice)
+            )
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        with (STATE_DIR / "worker-tts.log").open("w") as errors:
+            worker = subprocess.Popen(
+                [str(self.python), "-I", str(_WORKER), "--voice", str(self.voice)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+                text=True,
+                bufsize=1,
+            )
+        ready = json.loads(worker.stdout.readline() or "{}")
+        if ready.get("event") != "ready":
+            worker.kill()
+            raise OSError(tr("Piper did not start (worker-tts.log)"))
+        log.info("piper ready in %.2f s (%s)", ready["load_s"], self.voice.name)
+        return worker
+
+
+def _send(worker: subprocess.Popen, message: Message) -> None:
+    worker.stdin.write(json.dumps(message) + "\n")
+    worker.stdin.flush()
+
+
+def _receive(worker: subprocess.Popen) -> Message:
+    line = worker.stdout.readline()
+    if not line:
+        raise OSError("Piper worker exited unexpectedly")
+    return json.loads(line)
+
+
+def _terminate(player: int | None) -> None:
+    if player is not None:
+        with suppress(OSError):
+            os.kill(player, signal.SIGTERM)

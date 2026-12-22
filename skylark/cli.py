@@ -81,6 +81,9 @@ def _parser() -> argparse.ArgumentParser:
     command("daemon", _daemon, "run the daemon")
     command("mcp", _mcp, "run the MCP server with the desktop tools")
     command("hook", _hook, "report an event of the assistant's agent")
+
+    commands.add_parser("overlay-server").set_defaults(run=_overlay_server)
+    commands.add_parser("accessibility-server").set_defaults(run=_accessibility_server)
     return parser
 
 
@@ -238,9 +241,9 @@ def _mouse(arguments: Arguments) -> None:
 def _daemon(_arguments: Arguments) -> int:
     if send({"cmd": "status"}, timeout=0.5) is not None:
         raise Failure(_tr("skylark is already running"))
-    from skylark import daemon
+    from skylark.daemon import service
 
-    return daemon.run()
+    return service.run()
 
 
 def _mcp(_arguments: Arguments) -> None:
@@ -253,6 +256,18 @@ def _hook(_arguments: Arguments) -> None:
     from skylark.assistant import hook
 
     hook.report()
+
+
+def _overlay_server(_arguments: Arguments) -> int:
+    from skylark.desktop.overlay import server
+
+    return server.run()
+
+
+def _accessibility_server(_arguments: Arguments) -> None:
+    from skylark.desktop import accessibility_server
+
+    accessibility_server.serve()
 
 
 def _request(message: Message, timeout: float = 2.0) -> Message:

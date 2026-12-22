@@ -1,36 +1,50 @@
 import QtQuick
-import QtQuick.Templates as T
+import QtQuick.Templates as Templates
 
-T.TextField {
-    id: f
-    property var theme: app.theme
+Templates.TextField {
+    id: field
+
     property string value: ""
-    property bool keep: false  // emptied, it takes its text back: only a button removes
-    signal done(string text)
-    implicitWidth: 240; implicitHeight: 36
-    leftPadding: 12; rightPadding: 12
+    property bool neverEmpty: false
+
+    signal picked(string text)
+
+    implicitWidth: 240
+    implicitHeight: 36
+    leftPadding: 12
+    rightPadding: 12
     verticalAlignment: Text.AlignVCenter
     text: value
-    onValueChanged: if (!activeFocus) text = value
-    color: theme.ink
+    color: theme.text
     selectionColor: theme.accent
-    selectedTextColor: theme.accentInk
-    placeholderTextColor: theme.soft
+    selectedTextColor: theme.textOnAccent
+    placeholderTextColor: theme.faintText
     selectByMouse: true
+    onValueChanged: {
+        if (!activeFocus)
+            text = value;
+    }
     onEditingFinished: {
-        if (keep && !text.trim()) text = value
-        if (text !== value) done(text)
+        if (neverEmpty && !text.trim())
+            text = value;
+        if (text !== value)
+            picked(text);
     }
-    Text {
-        x: 12; anchors.verticalCenter: parent.verticalCenter
-        width: parent.width - 24; elide: Text.ElideRight
-        text: f.placeholderText; color: f.theme.soft
-        visible: !f.text && !f.preeditText
-    }
+
     background: Rectangle {
         radius: 10
-        color: f.theme.field
-        border.color: f.activeFocus ? f.theme.accent : f.theme.stroke
-        border.width: f.activeFocus ? 2 : 1
+        color: theme.field
+        border.color: field.activeFocus ? theme.accent : theme.outline
+        border.width: field.activeFocus ? 2 : 1
+    }
+
+    Text {
+        anchors.verticalCenter: parent.verticalCenter
+        x: 12
+        width: parent.width - 24
+        visible: !field.text && !field.preeditText
+        text: field.placeholderText
+        color: theme.faintText
+        elide: Text.ElideRight
     }
 }

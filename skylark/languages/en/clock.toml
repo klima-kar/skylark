@@ -1,0 +1,27 @@
+date = "Today is {weekday}, {month} {day}."
+weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+months = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+
+[time]
+full_hour = "It is {clock}."
+first_minutes = "It is {clock}."
+other_minutes = "It is {clock}."
+
+[span]
+plural = "n != 1"
+hour = ["{n} hour", "{n} hours"]
+minute = ["{n} minute", "{n} minutes"]
+second = ["{n} second", "{n} seconds"]

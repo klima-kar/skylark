@@ -1,29 +1,27 @@
-"""Claude Code hook of the assistant's project: tells the skylark daemon what a turn is doing and
-prints its answer (turns.py). Standard library only; silent and harmless when the daemon is down.
-"""
-
+import contextlib
 import json
-import os
-import socket
 import sys
 
+from skylark.client import request
 
-def main() -> None:
-    data = json.load(sys.stdin)
-    msg = {"cmd": "hook", "event": data.get("hook_event_name"), "session": data.get("session_id"),
-           "prompt": data.get("prompt"), "tool": data.get("tool_name"), "input": data.get("tool_input")}
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(1)
-    s.connect(os.environ.get("SKYLARK_SOCKET") or os.path.join(runtime, "skylark", "skylark.sock"))
-    s.settimeout(50)  # the daemon may be asking the user
-    s.sendall((json.dumps(msg) + "\n").encode())
-    reply = json.loads(s.makefile("r").readline() or "{}").get("reply")
+CONNECT_SECONDS = 1
+USER_ANSWER_SECONDS = 50
+
+
+def report() -> None:
+    with contextlib.suppress(Exception):
+        _pass_on(json.load(sys.stdin))
+
+
+def _pass_on(event: dict) -> None:
+    message = {
+        "cmd": "hook",
+        "event": event.get("hook_event_name"),
+        "session": event.get("session_id"),
+        "prompt": event.get("prompt"),
+        "tool": event.get("tool_name"),
+        "input": event.get("tool_input"),
+    }
+    reply = request(message, USER_ANSWER_SECONDS, CONNECT_SECONDS).get("reply")
     if reply:
         print(json.dumps(reply, ensure_ascii=False))
-
-
-try:
-    main()
-except Exception:  # noqa: BLE001 - a hook must never stand in the way
-    pass

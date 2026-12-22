@@ -1,0 +1,2 @@
+answer_requests = ["tell me", "read", "explain"]
+question_openings = ["what", "how", "who", "why", "where", "which", "is", "are", "does", "did"]

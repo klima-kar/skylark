@@ -1,0 +1,33 @@
+browser_names = ["browser", "web browser"]
+
+[answers]
+yes = ["yes", "yeah", "yep", "yup", "ok", "okay", "sure", "fine", "absolutely", "confirm", "allow"]
+yes_alone = ["go", "do", "send"]
+after_yes_alone = ["it", "ahead", "now"]
+no = ["don", "stop", "cancel", "wait", "nope", "never", "abort", "hold"]
+no_anywhere = ["no"]
+condition = ["but", "first", "only", "later", "unless", "except", "after"]
+filler = ["a", "hmm", "well", "oh"]
+
+[clicking]
+verbs = ["click", "press", "tap", "hit"]
+not_yet = ["don't", "dont", "not", "before", "if", "unless", "until", "when", "after", "once"]
+
+[risky_buttons]
+sending = ["send", "submit", "reply", "reply all"]
+publishing = ["tweet", "publish", "share", "post", "comment"]
+purchase = [
+    "place order", "place bid", "place", "buy", "pay", "order", "order now", "purchase", "checkout", "check out",
+    "subscribe", "donate", "transfer",
+]
+deleting = ["delete", "remove", "erase", "uninstall", "format", "wipe", "empty trash", "discard*", "don't save"]
+system = [
+    "restart", "reboot", "shut down", "power off", "update", "install", "upgrade", "merge", "confirm merge", "deploy",
+    "force push",
+]
+account = ["log out", "sign out", "revoke*", "deactivate*"]
+
+[harmless_buttons]
+things = ["order", "place", "format", "update", "payment", "transfer", "share", "post", "comment"]
+plural_ending = "s"
+only_shown = ["history", "by", "status", "details", "options", "methods", "settings", "painter", "log"]

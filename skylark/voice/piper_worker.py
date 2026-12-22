@@ -1,135 +1,135 @@
-"""Piper TTS worker: loads one voice once and streams sentence-by-sentence audio via pw-cat.
-
-Runs in ~/.local/share/skylark/tts/piper-venv. JSON lines on stdin/stdout:
-  -> {"id": 1, "text": "...", "length_scale": 0.5, "volume": 0.10}
-  <- {"id": 1, "event": "playing", "pid": 12345, "first_ms": 48}
-  <- {"id": 1, "ok": true, "ms": 140, "first_ms": 48, "seconds": 4.2, "stopped": false}
-Legacy WAV mode (when "out" is given instead of streaming):
-  -> {"id": 1, "text": "...", "out": "/run/user/1000/skylark/tts-1.wav", "length_scale": 0.5}
-  <- {"id": 1, "ok": true, "ms": 180, "seconds": 4.2}
-At start: <- {"event": "ready", "load_s": 0.31}
-"""
-
-from __future__ import annotations
-
 import argparse
 import json
-import shutil
 import subprocess
 import sys
 import time
-import warnings
-import wave
+from collections.abc import Iterator
+from typing import Any
 
-warnings.filterwarnings("ignore")
+from piper_tts import PiperVoice, SynthesisConfig
+
+SENTENCE_SILENCE_SECONDS = 0.10
+GAP_SECONDS = 0.08
+BYTES_PER_SAMPLE = 2
 
 
-def emit(obj: dict) -> None:
-    sys.stdout.write(json.dumps(obj) + "\n")
+class Playback:
+    def __init__(self, sample_rate: int, volume: float) -> None:
+        self.bytes_per_second = sample_rate * BYTES_PER_SAMPLE
+        self.gap = bytes(int(sample_rate * GAP_SECONDS) * BYTES_PER_SAMPLE)
+        self.written = 0
+        self.stopped = False
+        self.player = subprocess.Popen(
+            [
+                *("pw-cat", "--playback", "--raw", "--media-role", "Assistant"),
+                *("--rate", str(sample_rate), "--channels", "1", "--format", "s16"),
+                *(f"--volume={volume:.4f}", "-"),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    @property
+    def seconds(self) -> float:
+        return round(self.written / self.bytes_per_second, 2)
+
+    def play(self, sentence: bytes) -> None:
+        sound = self.gap + sentence if self.written else sentence
+        try:
+            self.player.stdin.write(sound)
+            self.player.stdin.flush()
+            self.written += len(sound)
+        except OSError:
+            self.stopped = True
+
+    def finish(self) -> None:
+        try:
+            self.player.stdin.close()
+        except OSError:
+            self.stopped = True
+        if self.player.wait() != 0:
+            self.stopped = True
+
+    def abort(self) -> None:
+        if self.player.poll() is None:
+            self.player.terminate()
+
+
+class Reader:
+    def __init__(self, voice: PiperVoice) -> None:
+        self.voice = voice
+
+    def read(self, request: dict[str, Any]) -> dict[str, Any]:
+        started = time.monotonic()
+        playback, first_ms = None, 0
+        try:
+            for sentence in self._sentences(request):
+                if playback is None:
+                    first_ms = milliseconds_since(started)
+                    playback = Playback(sentence.sample_rate, request["volume"])
+                    pid = playback.player.pid
+                    send({"id": request["id"], "event": "playing", "pid": pid, "first_ms": first_ms})
+                playback.play(sentence.audio_int16_bytes)
+                if playback.stopped:
+                    break
+            if playback:
+                playback.finish()
+        except Exception as error:
+            if playback:
+                playback.abort()
+            return {
+                "id": request.get("id"),
+                "ok": False,
+                "error": f"{type(error).__name__}: {error}",
+                "ms": milliseconds_since(started),
+            }
+        return {
+            "id": request["id"],
+            "ok": True,
+            "first_ms": first_ms,
+            "ms": milliseconds_since(started),
+            "seconds": playback.seconds if playback else 0.0,
+            "stopped": bool(playback and playback.stopped),
+        }
+
+    def _sentences(self, request: dict[str, Any]) -> Iterator[Any]:
+        pace = SynthesisConfig(
+            length_scale=request["length_scale"], sentence_silence=SENTENCE_SILENCE_SECONDS
+        )
+        sentences = self.voice.synthesize(request["text"], syn_config=pace)
+        return (sentence for sentence in sentences if sentence.audio_int16_bytes)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--voice", required=True)
+    voice_file = parser.parse_args().voice
+    started = time.monotonic()
+    reader = Reader(PiperVoice.load(voice_file))
+    send({"event": "ready", "load_s": round(time.monotonic() - started, 2)})
+    for request in requests():
+        if request.get("cmd") == "quit":
+            break
+        send(reader.read(request))
+
+
+def requests() -> Iterator[dict[str, Any]]:
+    for line in sys.stdin:
+        try:
+            yield json.loads(line)
+        except ValueError:
+            continue
+
+
+def milliseconds_since(started: float) -> int:
+    return round((time.monotonic() - started) * 1000)
+
+
+def send(message: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(message) + "\n")
     sys.stdout.flush()
 
 
-def stream_play(voice, req: dict, pw_cat: str) -> dict:
-    from piper import SynthesisConfig
-
-    t0 = time.monotonic()
-    cfg = SynthesisConfig(length_scale=float(req.get("length_scale", 1.0)), sentence_silence=0.10)
-    vol = float(req.get("volume", 0.10))
-    rid = req.get("id")
-    proc: subprocess.Popen | None = None
-    first_ms: int | None = None
-    total_bytes = 0
-    sample_rate = 22050
-    stopped = False
-    gap = b""
-    try:
-        for i, chunk in enumerate(voice.synthesize(req["text"], syn_config=cfg)):
-            pcm = chunk.audio_int16_bytes
-            if not pcm:
-                continue
-            if proc is None:
-                sample_rate = int(chunk.sample_rate)
-                gap = b"\x00" * (int(sample_rate * 0.08) * 2)
-                first_ms = round((time.monotonic() - t0) * 1000)
-                proc = subprocess.Popen(
-                    [
-                        pw_cat, "--playback", "--raw",
-                        "--rate", str(sample_rate), "--channels", "1", "--format", "s16",
-                        "--media-role", "Assistant", f"--volume={vol:.4f}", "-",
-                    ],
-                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-                emit({"id": rid, "event": "playing", "pid": proc.pid, "first_ms": first_ms})
-            assert proc.stdin is not None
-            try:
-                if i > 0 and gap:
-                    proc.stdin.write(gap)
-                    total_bytes += len(gap)
-                proc.stdin.write(pcm)
-                proc.stdin.flush()
-                total_bytes += len(pcm)
-            except (BrokenPipeError, OSError):
-                stopped = True
-                break
-        if proc is not None:
-            if proc.stdin:
-                try:
-                    proc.stdin.close()
-                except OSError:
-                    pass
-            rc = proc.wait()
-            if rc != 0:
-                stopped = True
-    except Exception as e:  # noqa: BLE001
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-        return {"id": rid, "ok": False, "error": f"{type(e).__name__}: {e}",
-                "ms": round((time.monotonic() - t0) * 1000)}
-    seconds = total_bytes / (sample_rate * 2) if sample_rate else 0.0
-    return {
-        "id": rid,
-        "ok": True,
-        "first_ms": first_ms or 0,
-        "ms": round((time.monotonic() - t0) * 1000),
-        "seconds": round(seconds, 2),
-        "stopped": stopped,
-    }
-
-
-def main() -> int:
-    p = argparse.ArgumentParser()
-    p.add_argument("--voice", required=True)
-    args = p.parse_args()
-    from piper import PiperVoice, SynthesisConfig
-
-    pw_cat = shutil.which("pw-cat")
-    t = time.monotonic()
-    voice = PiperVoice.load(args.voice)
-    emit({"event": "ready", "load_s": round(time.monotonic() - t, 2), "streaming": bool(pw_cat)})
-    for line in sys.stdin:
-        try:
-            req = json.loads(line)
-        except ValueError:
-            continue
-        if req.get("cmd") == "quit":
-            break
-        if pw_cat and not req.get("out"):
-            emit(stream_play(voice, req, pw_cat))
-            continue
-        t = time.monotonic()
-        try:
-            cfg = SynthesisConfig(length_scale=float(req.get("length_scale", 1.0)), sentence_silence=0.10)
-            with wave.open(req["out"], "wb") as wf:
-                voice.synthesize_wav(req["text"], wf, syn_config=cfg)
-            with wave.open(req["out"]) as wf:
-                seconds = wf.getnframes() / wf.getframerate()
-            out = {"id": req.get("id"), "ok": True, "seconds": round(seconds, 2)}
-        except Exception as e:  # noqa: BLE001
-            out = {"id": req.get("id"), "ok": False, "error": f"{type(e).__name__}: {e}"}
-        out["ms"] = round((time.monotonic() - t) * 1000)
-        emit(out)
-    return 0
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

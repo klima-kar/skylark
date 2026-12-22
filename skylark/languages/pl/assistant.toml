@@ -1,0 +1,2 @@
+answer_requests = ["powiedz", "przeczytaj", "opowiedz", "wyjaśnij", "wytłumacz"]
+question_openings = []

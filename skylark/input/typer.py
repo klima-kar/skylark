@@ -1,95 +1,104 @@
-"""Types text at the cursor through a virtual keyboard (uinput).
-
-Wayland lets no client type into another window, so the text goes in as key presses from a uinput
-device; KWin gives it the session's layout, and layout.py knows which key writes what there. It works
-everywhere a keyboard does, terminals included. Characters the layout lacks are replaced by their
-nearest plain form („” -> ", … -> ..., ą -> a) or skipped.
-"""
-
-from __future__ import annotations
-
 import threading
 import time
 import unicodedata
 
-from evdev import UInput, ecodes as e
+from evdev import UInput, ecodes
 
-from skylark.input import layout
 from skylark.i18n import tr
+from skylark.input import layout
+from skylark.input.xkb import Press
 
-_REPLACE = {
-    "„": '"', "”": '"', "“": '"', "«": '"', "»": '"', "‘": "'", "’": "'", "‚": "'",
-    "–": "-", "—": "-", "−": "-", "…": "...", "\u00a0": " ", "\u202f": " ", "\t": " ",
-    "\n": " ", "\r": " ",
+_PLAIN_PUNCTUATION = {
+    **dict.fromkeys("„”“«»", '"'),
+    **dict.fromkeys("‘’‚", "'"),
+    **dict.fromkeys("–—−", "-"),
+    **dict.fromkeys("\u00a0\u202f\t\n\r", " "),
+    "…": "...",
 }
-# Letters that Unicode does not take apart into a plain one and its accent.
-_PLAIN = str.maketrans({"ł": "l", "Ł": "L", "ß": "ss", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ı": "i"})
-
-
-def to_typeable(text: str, keys: layout.Keys) -> str:
-    out = []
-    for ch in text:
-        ch = _REPLACE.get(ch, ch)
-        if all(c in keys for c in ch):
-            out.append(ch)
-            continue
-        folded = "".join(c for c in unicodedata.normalize("NFKD", ch.translate(_PLAIN)) if not unicodedata.combining(c))
-        out.append("".join(c for c in folded if c in keys))
-    return "".join(out)
+_LETTERS_UNICODE_KEEPS_WHOLE = str.maketrans(
+    {
+        "ł": "l",
+        "Ł": "L",
+        "ß": "ss",
+        "ø": "o",
+        "Ø": "O",
+        "đ": "d",
+        "Đ": "D",
+        "æ": "ae",
+        "Æ": "AE",
+        "œ": "oe",
+        "Œ": "OE",
+        "ı": "i",
+    }
+)
+_SHORTEST_DELAY_MS = 0.3
+_CREATION_SECONDS = 10
 
 
 class Typer:
     def __init__(self) -> None:
-        self._ui: UInput | None = None
-        self._ready = threading.Event()
         self.error: str | None = None
-        self._lock = threading.Lock()
-        self._cancel = threading.Event()
-        # WHY: UInput() looks for its new node in /dev/input, which takes ~2 s: not on the startup path.
-        threading.Thread(target=self._create, daemon=True, name="uinput").start()
-
-    def _create(self) -> None:
-        try:
-            self._ui = UInput({e.EV_KEY: sorted({*layout.KEYS, e.KEY_LEFTSHIFT, e.KEY_RIGHTALT})}, name="skylark-keyboard")
-        except OSError as ex:
-            self.error = tr("no access to /dev/uinput: {error}", error=ex)
-        self._ready.set()
-
-    def cancel(self) -> None:
-        self._cancel.set()
-
-    def _tap(self, key: int, shift: bool, altgr: bool, delay: float) -> None:
-        ui = self._ui
-        assert ui is not None
-        if shift:
-            ui.write(e.EV_KEY, e.KEY_LEFTSHIFT, 1)
-        if altgr:
-            ui.write(e.EV_KEY, e.KEY_RIGHTALT, 1)
-        ui.write(e.EV_KEY, key, 1)
-        ui.syn()
-        ui.write(e.EV_KEY, key, 0)
-        if altgr:
-            ui.write(e.EV_KEY, e.KEY_RIGHTALT, 0)
-        if shift:
-            ui.write(e.EV_KEY, e.KEY_LEFTSHIFT, 0)
-        ui.syn()
-        time.sleep(delay)
+        self._device: UInput | None = None
+        self._created = threading.Event()
+        self._cancelled = threading.Event()
+        self._typing = threading.Lock()
+        threading.Thread(target=self._create_slowly, daemon=True, name="uinput").start()
 
     def type(self, text: str, delay_ms: float = 0.8) -> bool:
-        """Type ``text``; False when cancelled half-way."""
-        delay = max(delay_ms, 0.3) / 1000
-        self._ready.wait(10)
-        if self._ui is None:
-            raise OSError(self.error or tr("the virtual keyboard is not ready"))
-        with self._lock:
-            self._cancel.clear()
-            keys = layout.now()  # asked each time: the user may switch layouts
-            for ch in to_typeable(text, keys):
-                if self._cancel.is_set():
+        delay = max(delay_ms, _SHORTEST_DELAY_MS) / 1000
+        device = self._ready_device()
+        with self._typing:
+            self._cancelled.clear()
+            keys = layout.now()
+            for character in to_typeable(text, keys):
+                if self._cancelled.is_set():
                     return False
-                self._tap(*keys[ch], delay)
+                _tap(device, keys[character])
+                time.sleep(delay)
         return True
 
+    def cancel(self) -> None:
+        self._cancelled.set()
+
     def close(self) -> None:
-        if self._ui is not None:
-            self._ui.close()
+        if self._device is not None:
+            self._device.close()
+
+    def _create_slowly(self) -> None:
+        keys = sorted({*layout.KEYS, ecodes.KEY_LEFTSHIFT, ecodes.KEY_RIGHTALT})
+        try:
+            self._device = UInput({ecodes.EV_KEY: keys}, name="skylark-keyboard")
+        except OSError as error:
+            self.error = tr("no access to /dev/uinput: {error}", error=error)
+        self._created.set()
+
+    def _ready_device(self) -> UInput:
+        self._created.wait(_CREATION_SECONDS)
+        if self._device is None:
+            raise OSError(self.error or tr("the virtual keyboard is not ready"))
+        return self._device
+
+
+def to_typeable(text: str, keys: layout.Keys) -> str:
+    return "".join(_typeable(_PLAIN_PUNCTUATION.get(character, character), keys) for character in text)
+
+
+def _typeable(characters: str, keys: layout.Keys) -> str:
+    if all(character in keys for character in characters):
+        return characters
+    decomposed = unicodedata.normalize("NFKD", characters.translate(_LETTERS_UNICODE_KEEPS_WHOLE))
+    return "".join(
+        character for character in decomposed if character in keys and not unicodedata.combining(character)
+    )
+
+
+def _tap(device: UInput, press: Press) -> None:
+    modifiers = [
+        key for key, held in ((ecodes.KEY_LEFTSHIFT, press.shift), (ecodes.KEY_RIGHTALT, press.altgr)) if held
+    ]
+    for key in [*modifiers, press.key]:
+        device.write(ecodes.EV_KEY, key, 1)
+    device.syn()
+    for key in [press.key, *reversed(modifiers)]:
+        device.write(ecodes.EV_KEY, key, 0)
+    device.syn()
