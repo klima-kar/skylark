@@ -682,7 +682,8 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
             "description": (
                 "Do something with an open window: focus (bring to the front), move (to a monitor), maximize, "
                 "restore, minimize, fullscreen, left_half, right_half, close. A monitor can be given with any of "
-                "them. The window also comes to the front, and its state afterwards is returned. No need to call "
+                "them. \"On the left screen\" (na lewy ekran) = move with monitor left; the halves only when they "
+                "say half (na lewą połowę). The window also comes to the front, and its state afterwards is returned. No need to call "
                 "window_list or take a screenshot first. Never drag windows with the mouse or script KWin yourself."
             ),
             "inputSchema": {

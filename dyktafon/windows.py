@@ -128,6 +128,13 @@ class Windows:
 
     def act(self, window_id: str, action: str, screen: str | None = None) -> dict | None:
         """Do it and return the window as it is afterwards (None when it is gone)."""
+        now = self._act(window_id, action, screen)
+        # WHY: a window leaving full screen first goes back to where it was, on its old monitor.
+        if now and screen and now["screen"] != screen:
+            now = self._act(window_id, action, screen)
+        return now
+
+    def _act(self, window_id: str, action: str, screen: str | None) -> dict | None:
         self.kwin.run(_ACT % {"id": json.dumps(window_id), "action": json.dumps(action), "screen": json.dumps(screen)})
         # WHY: the application answers a new size or a request to close when it gets to it.
         now, end = None, time.monotonic() + (1.5 if action == "close" else 0.6)
