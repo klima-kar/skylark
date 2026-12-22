@@ -23,8 +23,9 @@ _LIST = """
 return workspace.stackingOrder.filter(function (w) {
   return !w.deleted && (w.normalWindow && !w.skipTaskbar || w.dialog);
 }).reverse().map(function (w) {
-  var g = w.frameGeometry;
+  var g = w.frameGeometry, b = w.bufferGeometry;  // b: with the shadow margin, where the surface starts
   return {id: String(w.internalId), app: w.desktopFileName || w.resourceClass, cls: w.resourceClass,
+          pid: w.pid, bx: b.x, by: b.y,
           title: w.caption, screen: w.output ? w.output.name : "", x: g.x, y: g.y, w: g.width, h: g.height,
           active: w.active, minimized: w.minimized, maximized: w.maximizeMode === 3, fullscreen: w.fullScreen};
 });

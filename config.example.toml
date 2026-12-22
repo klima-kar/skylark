@@ -66,6 +66,14 @@ assistant_continue_key = "shift"
 screen_share = true
 desk_screens = []
 
+# Simple commands ("przewiń w dół", "zamknij okno", "kliknij Zapisz") are done at once, without a model
+quick_commands = true
+# The pill at the top of the screen: what the assistant heard and what it is doing
+hud = true
+# Switch accessibility on for the session, so that buttons and links can be clicked by name.
+# Firefox and Chrome need one restart afterwards.
+accessibility = true
+
 # The browser the assistant opens pages in: "auto" (the desktop's default), "firefox", "chrome",
 # "chromium", "brave", "vivaldi" or "edge"
 browser = "auto"
@@ -73,7 +81,7 @@ browser = "auto"
 # Only the few matches for its question reach the model. false = only [places] below.
 browser_history = true
 
-# Read the voice assistant's replies aloud (Piper, local CPU). Speed 1 = normal, 2 = twice as fast.
+# The assistant may speak (Piper, local CPU); it decides when it is worth it. Speed 1 = normal, 2 = twice as fast.
 tts_enabled = true
 tts_voice = "~/.local/share/dyktafon/tts/piper-voices/pl_PL-justyna_wg_glos-medium.onnx"
 tts_speed = 2.0

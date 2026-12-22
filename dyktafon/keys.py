@@ -8,6 +8,8 @@ continuously: one query of the current state at the moments that matter.
 from __future__ import annotations
 
 import logging
+import select
+import threading
 import time
 
 from evdev import InputDevice, ecodes as e, list_devices
@@ -46,7 +48,7 @@ def refresh() -> list[InputDevice]:
             dev = InputDevice(path)
         except OSError:
             continue
-        if dev.name != "dyktafon-keyboard" and e.KEY_LEFTCTRL in dev.capabilities().get(e.EV_KEY, []):
+        if not dev.name.startswith("dyktafon-") and e.KEY_LEFTCTRL in dev.capabilities().get(e.EV_KEY, []):
             found.append(dev)
         else:
             dev.close()
@@ -70,3 +72,51 @@ def held() -> set[str]:
 
 def ctrl_held() -> bool:
     return "ctrl" in held()
+
+
+class EscWatch:
+    """Esc pressed twice while the assistant works or speaks = stop.
+
+    The keyboards are read only then, and nothing but Esc is looked at.
+    """
+
+    def __init__(self, active, fire, gap_s: float = 0.6) -> None:
+        self._active, self._fire, self._gap = active, fire, gap_s
+        threading.Thread(target=self._run, daemon=True, name="esc").start()
+
+    def _run(self) -> None:
+        while True:
+            if not self._active():
+                time.sleep(0.4)
+                continue
+            devices = []
+            for dev in list(_keyboards()):
+                try:
+                    devices.append(InputDevice(dev.path))
+                except OSError:
+                    pass
+            if not devices:
+                time.sleep(2)
+                continue
+            try:
+                self._watch({d.fd: d for d in devices})
+            except (OSError, ValueError) as ex:  # unplugged
+                log.info("esc: %s", ex)
+                time.sleep(1)
+            finally:
+                for d in devices:
+                    d.close()
+
+    def _watch(self, devices: dict[int, InputDevice]) -> None:
+        last = 0.0
+        while self._active():
+            for fd in select.select(list(devices), [], [], 0.4)[0]:
+                for ev in devices[fd].read():
+                    if ev.type != e.EV_KEY or ev.value != 1:
+                        continue
+                    now = time.monotonic()
+                    if ev.code == e.KEY_ESC and now - last < self._gap:
+                        self._fire()
+                        last = 0.0
+                    else:
+                        last = now if ev.code == e.KEY_ESC else 0.0

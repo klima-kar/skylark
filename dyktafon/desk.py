@@ -335,6 +335,7 @@ class Desk:
             targets = [self.monitor(which)]
         self._shot_n += 1
         shot_n = self._shot_n
+        veiled = self._veil(True)
         try:
             images = {m.alias: self._capture_kwin(m.name) for m in targets}
             via = "kwin"
@@ -343,6 +344,9 @@ class Desk:
             single = len(targets) == 1 and hit is not None and targets[0] is hit[0]
             images = self._capture_spectacle(targets, single)
             via = "spectacle"
+        finally:
+            if veiled:
+                self._veil(False)
 
         def encode(m: Monitor) -> dict:
             w, h = round(m.w * m.scale), round(m.h * m.scale)
@@ -362,6 +366,14 @@ class Desk:
         log.info("screenshot %s (%s) in %.3f s", "+".join(s["monitor"] for s in shots), via, time.monotonic() - t0)
         return {"ok": True, "shots": shots, "cursor": cur,
                 "note": "Współrzędne dla pozostałych narzędzi: piksele tego obrazu + nazwa monitora."}
+
+    def _veil(self, on: bool) -> bool:
+        """Hide the status pill while the screen is captured: it must not cover what the model reads."""
+        ov = self._overlay
+        hidden = bool(ov and ov.alive and ov.request({"op": "veil", "on": on}).get("hidden"))
+        if hidden and on:
+            time.sleep(0.05)  # until the compositor has drawn without it
+        return hidden
 
     def _prune(self, keep: int = 12) -> None:
         files = sorted(RUNTIME_DIR.glob("screen-*.jpg"), key=lambda p: p.stat().st_mtime)
@@ -619,7 +631,16 @@ class Desk:
         c["event"].set()
         return True
 
-    def confirm(self, question: str, timeout: float = 30) -> dict:
+    def refuse(self) -> None:
+        """A pending question is answered with no (the user said stop)."""
+        c = self._confirm
+        if c is not None:
+            c["answer"] = "no"
+            c["event"].set()
+
+    def confirm(self, question: str, timeout: float = 30, detail: str = "") -> dict:
+        """Ask on the screen and aloud. ``detail`` (a command, a message) is shown, not spoken."""
+        shown = f"{question}\n\n{detail}" if detail else question
         if self._confirm is not None:
             raise DeskError("już czekam na inne potwierdzenie")
         c = {"event": threading.Event(), "answer": None, "nid": None, "said": None}
@@ -627,7 +648,7 @@ class Desk:
         try:
             try:
                 self.draw([{"type": "text", "monitor": None,
-                            "text": f"{question}\n\nTak / Nie: powiedz przyciskiem albo kliknij w powiadomieniu"}],
+                            "text": f"{shown}\n\nTak / Nie: powiedz przyciskiem albo kliknij w powiadomieniu"}],
                           seconds=timeout)
             except Exception:  # noqa: BLE001
                 pass
@@ -637,7 +658,7 @@ class Desk:
                 try:
                     p = subprocess.Popen(
                         ["notify-send", "-p", "--wait", "-a", "Dyktafon", "-u", "critical", "-t", str(int(timeout * 1000)),
-                         "-A", "yes=Tak", "-A", "no=Nie", "Asystent pyta", question],
+                         "-A", "yes=Tak", "-A", "no=Nie", "Asystent pyta", shown],
                         stdout=subprocess.PIPE, text=True)
                     assert p.stdout
                     c["nid"] = (p.stdout.readline() or "").strip()

@@ -1,0 +1,189 @@
+"""The assistant's turns that are running now: stopping them, correcting them, and what they do.
+
+T3's command line starts a turn and waits for it, but cannot interrupt one. Claude Code's hooks can:
+hook.py (asystent/.claude/settings.json) reports every prompt, tool call and end of a turn to the
+daemon, and carries the answer back:
+
+- the user said stop: the next tool call ends the turn;
+- the user corrected it: the next tool call is refused with their words as the reason, or, when the
+  model was about to finish, it is told to go on with them;
+- a shell command or a connector's tool that sends or deletes: the user is asked first.
+
+The hooks run for every session in the assistant's project. Only those started by dictation are
+known here (by the text of their prompt); the others pass untouched.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+
+from .match import fold
+
+log = logging.getLogger("dyktafon.turns")
+
+# Connectors' tools that act on the outside world. T3's and the desktop's own tools have their own rules.
+_OUTSIDE = re.compile(r"^mcp__(?!dyktafon__)(?!t3-code__(?!t3_project_delete)).*"
+                      r"(send|delete|trash|remove|share|publish|reply|post_|comment|pay|order|create_issue)", re.I)
+_TEMP_RM = re.compile(r"\brm\s+(-\w+\s+)*((/tmp|\"?\$TMPDIR)/[^\s;&|]+\s*)+(?=$|[;&|])")
+
+_STEPS = {
+    "screen_look": "Patrzę na ekran", "screen_show": "Rysuję na ekranie", "open_url": "Otwieram stronę",
+    "find_page": "Szukam strony", "window": "Ustawiam okno", "window_list": "Sprawdzam okna", "open_app": "Otwieram",
+    "act": "Klikam i piszę", "pointer": "Klikam", "click_on": "Klikam", "controls": "Szukam przycisku",
+    "type_text": "Piszę", "press_keys": "Naciskam", "confirm": "Pytam o zgodę", "routine": "Zestaw",
+    "remember": "Zapamiętuję", "remind": "Ustawiam przypomnienie", "notify_when_done": "Będę pilnować wątku",
+    "Bash": "Uruchamiam polecenie", "Read": "Czytam plik", "Grep": "Przeszukuję pliki", "Glob": "Szukam plików",
+    "Edit": "Zmieniam plik", "Write": "Zapisuję plik", "WebSearch": "Szukam w sieci", "WebFetch": "Czytam stronę",
+    "Agent": "Zlecam mocniejszemu modelowi", "Task": "Zlecam mocniejszemu modelowi",
+    "t3_thread_launch": "Zakładam wątek", "t3_thread_send": "Piszę do wątku", "t3_thread_search": "Szukam wątku",
+    "t3_thread_list": "Szukam wątku", "t3_thread_read": "Czytam wątek", "t3_thread_organize": "Porządkuję wątek",
+    "t3_project_list": "Szukam projektu",
+}
+_DETAIL = ("name", "query", "app", "window", "url", "title", "description", "combo", "question", "text", "pattern")
+_SILENT = {"speak", "screen_clear", "ToolSearch", "TodoWrite"}
+
+
+def describe(tool: str, args: dict) -> str | None:
+    """A tool call in a few words for the screen; None = not worth showing."""
+    short = tool.rsplit("__", 1)[-1]
+    if short in _SILENT:
+        return None
+    step = _STEPS.get(short, short.replace("_", " "))
+    detail = next((str(args[k]) for k in _DETAIL if isinstance(args.get(k), str) and args[k].strip()), "")
+    detail = re.sub(r"^https?://(www\.)?", "", " ".join(detail.split()))
+    return f"{step}: {detail[:70]}" if detail else step
+
+
+@dataclass
+class Turn:
+    said: str  # the user's words
+    prompt: str  # the whole message sent
+    started: float = field(default_factory=time.monotonic)
+    session: str | None = None
+    halted: bool = False
+    spoke: str = ""  # what it said aloud last: the written reply needs no showing
+    corrections: list[str] = field(default_factory=list)
+    refuse_until: float = 0.0  # tool calls sent together with the refused one
+
+
+class Turns:
+    def __init__(self, ask=None, gate_shell=lambda command: False, on_step=lambda turn, step: None) -> None:
+        """``ask(question, detail)`` returns the confirmation's reply (desk.confirm)."""
+        self.ask, self.gate_shell, self.on_step = ask, gate_shell, on_step
+        self._lock = threading.Lock()
+        self._running: list[Turn] = []
+        self.granted = lambda: False  # a yes the assistant already got (hands.py)
+
+    def start(self, said: str, prompt: str) -> Turn:
+        turn = Turn(said, prompt)
+        with self._lock:
+            self._running.append(turn)
+        return turn
+
+    def finish(self, turn: Turn) -> list[str]:
+        """The turn is over; returns corrections it never got to see."""
+        with self._lock:
+            if turn in self._running:
+                self._running.remove(turn)
+            return [] if turn.halted else turn.corrections
+
+    def running(self) -> Turn | None:
+        """The newest turn still at work."""
+        with self._lock:
+            return next((t for t in reversed(self._running) if not t.halted), None)
+
+    def halt(self) -> int:
+        """Stop every running turn at its next step; how many."""
+        with self._lock:
+            live = [t for t in self._running if not t.halted]
+            for t in live:
+                t.halted = True
+        return len(live)
+
+    def correct(self, text: str) -> bool:
+        """Hand the user's words to the running turn. False when none is running. Words it never
+        gets to see come back from ``finish``."""
+        with self._lock:
+            turn = next((t for t in reversed(self._running) if not t.halted), None)
+            if turn is None:
+                return False
+            turn.corrections.append(text)
+            turn.said += f" {text}"
+            return True
+
+    # ---- hooks --------------------------------------------------------------------------------
+
+    def hook(self, msg: dict) -> dict:
+        """What hook.py should print: {} = nothing."""
+        event, session = msg.get("event"), str(msg.get("session") or "")
+        if event == "UserPromptSubmit":
+            text = _squeeze(str(msg.get("prompt") or ""))
+            with self._lock:
+                turn = next((t for t in self._running if t.session is None and _squeeze(t.prompt) in text), None)
+                if turn:
+                    turn.session = session
+            return {"continue": False, "stopReason": "Użytkownik przerwał."} if turn and turn.halted else {}
+        with self._lock:
+            turn = next((t for t in reversed(self._running) if t.session == session), None)
+            if turn is None:
+                return {}
+            words, now = "", time.monotonic()
+            if turn.corrections and not turn.halted:
+                words = " ".join(turn.corrections)
+                turn.corrections = []
+                turn.refuse_until = now + 0.7
+        if event == "Stop":
+            if not words:
+                return {}
+            log.info("correction handed over at the end of the turn")
+            return {"decision": "block", "reason": f"The user has just added, before you finished: „{words}”. Do that now, "
+                                                   "then answer about the whole."}
+        if event != "PreToolUse":
+            return {}
+        if turn.halted:
+            return {"continue": False, "stopReason": "Użytkownik przerwał."}
+        if words or now < turn.refuse_until:
+            log.info("correction handed over instead of %s", msg.get("tool"))
+            return _deny(f"Not run: the user has just said: „{words}”. Take it into account (it may change or replace what "
+                         "you were doing), then go on." if words else "Not run: see the user's new words in the other result.")
+        tool, args = str(msg.get("tool") or ""), msg.get("input") if isinstance(msg.get("input"), dict) else {}
+        step = describe(tool, args)
+        if step:
+            self.on_step(turn, step)
+        return self._gate(tool, args)
+
+    def _gate(self, tool: str, args: dict) -> dict:
+        command = _TEMP_RM.sub("", str(args.get("command") or "")) if tool == "Bash" else ""
+        if tool == "Bash" and self.gate_shell(command):
+            question, detail = "Asystent chce uruchomić polecenie, które coś zmienia. Pozwolić?", str(args["command"])
+        elif _OUTSIDE.match(tool):
+            question = "Asystent chce coś wysłać albo usunąć przez podłączoną usługę. Pozwolić?"
+            detail = f"{tool.split('__')[1]}: {tool.rsplit('__', 1)[-1]}"
+        else:
+            return {}
+        if self.ask is None or self.granted():
+            return {}
+        reply = self.ask(question, detail)
+        if reply.get("answer") == "yes":
+            return {}
+        said = f" They said: „{reply['said']}”." if reply.get("said") else ""
+        return _deny("The user did not allow this" + (" (no answer)." if reply.get("answer") == "timeout" else ".")
+                     + said + " Do not try it another way; say what was not done.")
+
+
+def wants_answer(said: str) -> bool:
+    """A question, or a request to be told something: silence would be no answer."""
+    return "?" in said or bool(re.search(r"\b(powiedz|przeczytaj|opowiedz|wyjasnij|wytlumacz|tell me|read|explain)\b", fold(said)))
+
+
+def _deny(reason: str) -> dict:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def _squeeze(text: str) -> str:
+    return " ".join(text.split())

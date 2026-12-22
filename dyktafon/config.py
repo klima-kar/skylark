@@ -59,6 +59,9 @@ class Config:
     browser_history: bool = True
     places: dict[str, str] = field(default_factory=dict)
     screen_share: bool = True
+    quick_commands: bool = True
+    hud: bool = True
+    accessibility: bool = True
     desk_screens: list[str] = field(default_factory=list)
     tts_enabled: bool = True
     tts_voice: str = "~/.local/share/dyktafon/tts/piper-voices/pl_PL-justyna_wg_glos-medium.onnx"

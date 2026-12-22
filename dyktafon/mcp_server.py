@@ -37,17 +37,25 @@ INSTRUCTIONS = (
     "name (bookmarks, history) and can open the best one, open_url opens a known address in their "
     "browser. Windows: window_list, window (focus, move to a monitor, maximize, close...), open_app. "
     "Screen: screen_look captures a monitor in ~35 ms, screen_show draws bubbles, marks and SVG. "
-    "Hands: act batches clicks/typing/hotkeys/waits in ONE call; pointer/type_text/press_keys do one. "
-    "Most take look_after for a screenshot in the same result. speak talks right away (final=true: "
-    "the final reply is not read again), confirm asks yes/no before anything irreversible. "
+    "Hands: click_on presses a button or link by its name (no screenshot needed; controls lists the "
+    "names), act batches clicks/typing/hotkeys/waits in ONE call; pointer/type_text/press_keys do one. "
+    "Most take look_after for a screenshot in the same result. speak is the ONLY way the user hears you "
+    "(your written reply is only shown on their screen); stay silent when they can see the result. "
+    "confirm asks yes/no before anything irreversible. "
+    "The daemon asks the user by itself before a click or Enter that sends, buys or deletes. remember, "
+    "routine, remind and notify_when_done are for later. "
     "Coordinates are pixels of the latest screenshot of that monitor."
 )
 
 DEFAULT_TIMEOUT = 15.0
+SPEAK_CHARS = 200
+HANDS_TIMEOUT = 60.0  # the daemon may ask the user first (30 s)
 LOOK_EXTRA = ("cursor", "all", "both")
 POINTER_ACTIONS = ("move", "click", "double_click", "right_click", "middle_click", "scroll")
-ACT_ACTIONS = (*POINTER_ACTIONS, "type", "keys", "open_url", "wait")
+ACT_ACTIONS = (*POINTER_ACTIONS, "click_on", "type", "keys", "open_url", "wait")
+CLICK_BUTTONS = ("click", "double_click", "right_click", "middle_click")
 MARK_TYPES = ("circle", "box", "arrow", "highlight", "svg")
+ROUTINE_OPS = ("save", "run", "list", "delete")
 WINDOW_ACTIONS = ("focus", "move", "maximize", "restore", "minimize", "fullscreen", "left_half", "right_half", "close")
 KEY_TOKEN = re.compile(r"^[a-z0-9]+$")
 
@@ -316,13 +324,16 @@ def tool_screen_clear(args: dict) -> list[dict]:
 
 
 def tool_speak(args: dict) -> list[dict]:
-    _no_extra(args, ("text", "wait", "final"))
+    _no_extra(args, ("text", "wait", "long"))
     text = _str(args, "text").strip()
     wait = _bool(args, "wait", False)
-    final = _bool(args, "final", False)
+    if len(text) > SPEAK_CHARS and not _bool(args, "long", False):
+        raise ToolError(f"nothing was said: {len(text)} characters is too long to listen to (max {SPEAK_CHARS}). Say only the "
+                        "answer, in one short sentence. long=true is only for when the user asked you to read or explain something")
     # Speech runs at roughly 12-15 characters per second; allow generous slack when waiting.
     timeout = min(300.0, DEFAULT_TIMEOUT + len(text) / 5) if wait else DEFAULT_TIMEOUT
-    daemon_call({"cmd": "speak", "text": text, "wait": wait, "final": final}, timeout=timeout)
+    if daemon_call({"cmd": "speak", "text": text, "wait": wait}, timeout=timeout).get("muted"):
+        return _text("ok, but the user has switched the voice off: it was shown on their screen instead")
     return _text("ok, spoken" if wait else "ok, speaking")
 
 
@@ -435,7 +446,7 @@ def tool_pointer(args: dict) -> list[dict]:
     elif args.get("amount") is not None:
         raise ToolError("'amount' is only for action 'scroll'")
     look = _attach_look(msg, args)
-    reply = daemon_call(msg)
+    reply = daemon_call(msg, timeout=HANDS_TIMEOUT)
     out = _text(f"ok, {action} at {monitor} ({x}, {y})")
     if look:
         out.extend(_format_shots(reply))
@@ -450,7 +461,7 @@ def tool_type_text(args: dict) -> list[dict]:
     press_enter = _bool(args, "press_enter", False)
     msg: dict = {"cmd": "keys", "text": text, "press_enter": press_enter}
     look = _attach_look(msg, args)
-    timeout = min(120.0, DEFAULT_TIMEOUT + len(text) / 20)
+    timeout = min(150.0, HANDS_TIMEOUT + len(text) / 20)
     reply = daemon_call(msg, timeout=timeout)
     out = _text(f"ok, typed {len(text)} character(s)" + (" + enter" if press_enter else ""))
     if look:
@@ -463,7 +474,7 @@ def tool_press_keys(args: dict) -> list[dict]:
     combo = _validate_combo(_str(args, "combo"))
     msg: dict = {"cmd": "keys", "combo": combo}
     look = _attach_look(msg, args)
-    reply = daemon_call(msg)
+    reply = daemon_call(msg, timeout=HANDS_TIMEOUT)
     out = _text(f"ok, pressed {combo}")
     if look:
         out.extend(_format_shots(reply))
@@ -492,6 +503,8 @@ def tool_act(args: dict) -> list[dict]:
                 step.update({"monitor": mon, "x": x, "y": y})
                 if action == "scroll":
                     step["amount"] = _num(s, "amount", required=False, default=3, minimum=-50, maximum=50, integer=True)
+            elif action == "click_on":
+                step.update(_target(s))
             elif action == "type":
                 t = s.get("text")
                 if not isinstance(t, str) or t == "":
@@ -513,11 +526,87 @@ def tool_act(args: dict) -> list[dict]:
         steps.append(step)
     msg: dict = {"cmd": "act", "steps": steps}
     look = _attach_look(msg, args)
-    reply = daemon_call(msg, timeout=min(120.0, DEFAULT_TIMEOUT + extra_wait))
-    out = _text(f"ok, completed {reply.get('done', len(steps))} step(s)")
+    reply = daemon_call(msg, timeout=min(200.0, HANDS_TIMEOUT + extra_wait))
+    out = _text("\n".join([f"ok, completed {reply.get('done', len(steps))} step(s)", *(reply.get("notes") or [])]))
     if look:
         out.extend(_format_shots(reply))
     return out
+
+
+def _target(args: dict) -> dict:
+    """Which control: click_on's arguments, alone or as a step of act."""
+    out: dict = {"name": _str(args, "name").strip(), "window": _str(args, "window", required=False),
+                 "role": _str(args, "role", required=False),
+                 "nth": _num(args, "nth", required=False, minimum=1, integer=True),
+                 "button": _str(args, "button", required=False, choices=CLICK_BUTTONS)}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def tool_click_on(args: dict) -> list[dict]:
+    _no_extra(args, ("name", "window", "role", "nth", "button", "look_after", "look_delay"))
+    msg: dict = {"cmd": "click_on", **_target(args)}
+    look = _attach_look(msg, args)
+    reply = daemon_call(msg, timeout=HANDS_TIMEOUT)
+    return _text("ok, " + "; ".join(reply.get("notes") or ["clicked"])) + (_format_shots(reply) if look else [])
+
+
+def tool_controls(args: dict) -> list[dict]:
+    _no_extra(args, ("window", "query", "limit"))
+    reply = daemon_call({"cmd": "controls", "window": _str(args, "window", required=False),
+                         "query": _str(args, "query", required=False),
+                         "limit": _num(args, "limit", required=False, default=80, minimum=1, maximum=400, integer=True)})
+    found = reply.get("controls") or []
+    lines = [_window_line(reply["window"]), f"{len(found)} of {reply.get('total')} controls"
+             + (", best match first:" if args.get("query") else ":")]
+    for c in found:
+        flags = [k for k in ("edit", "checked", "selected", "focused", "disabled") if c.get(k)]
+        where = f" | {c['monitor']} x={c['x']} y={c['y']}" if "monitor" in c else " | on a monitor you do not use"
+        lines.append(f"- {c['role']}: {c['name'] or '(no name)'}" + (f" [{', '.join(flags)}]" if flags else "") + where)
+    return _text("\n".join(lines))
+
+
+def tool_remember(args: dict) -> list[dict]:
+    _no_extra(args, ("text", "forget"))
+    reply = daemon_call({"cmd": "remember", "text": _str(args, "text"), "forget": _bool(args, "forget", False)})
+    if reply.get("removed"):
+        return _text("ok, forgotten: " + "; ".join(reply["removed"]))
+    return _text("ok, remembered (new threads will know it)")
+
+
+def tool_routine(args: dict) -> list[dict]:
+    _no_extra(args, ("op", "name", "steps", "from_windows"))
+    op = _str(args, "op", choices=ROUTINE_OPS)
+    steps = args.get("steps") or []
+    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+        raise ToolError("'steps' must be an array of objects")
+    reply = daemon_call({"cmd": "routine", "op": op, "name": _str(args, "name", required=op != "list"), "steps": steps,
+                         "from_windows": _bool(args, "from_windows", False)}, timeout=150)
+    if op == "list":
+        known = reply.get("routines") or {}
+        return _text("\n".join(f"- {n}: {json.dumps(s, ensure_ascii=False)}" for n, s in known.items()) or "no routines yet")
+    if op == "save":
+        return _text(("ok, replaced" if reply.get("replaced") else "ok, saved") + "; steps: "
+                     + json.dumps(reply.get("steps"), ensure_ascii=False))
+    return _text(f"ok, {op} done")
+
+
+def tool_remind(args: dict) -> list[dict]:
+    _no_extra(args, ("text", "seconds", "at", "cancel_all"))
+    if _bool(args, "cancel_all", False):
+        return _text(f"ok, cancelled {daemon_call({'cmd': 'remind', 'cancel': True}).get('cancelled')}")
+    seconds = _num(args, "seconds", required=False, minimum=1)
+    at = _str(args, "at", required=False)
+    if (seconds is None) == (at is None):
+        raise ToolError("give either 'seconds' or 'at'")
+    reply = daemon_call({"cmd": "remind", "text": _str(args, "text"), "seconds": seconds, "at": at})
+    return _text(f"ok, will remind at {reply['at']}")
+
+
+def tool_notify_when_done(args: dict) -> list[dict]:
+    _no_extra(args, ("thread_id", "title"))
+    reply = daemon_call({"cmd": "notify_when_done", "thread": _str(args, "thread_id"),
+                         "title": _str(args, "title", required=False)}, timeout=30)
+    return _text(f"ok, the user will hear when „{reply['title']}” is done; you may promise that")
 
 
 def tool_confirm(args: dict) -> list[dict]:
@@ -558,6 +647,13 @@ def tool_list() -> list[dict]:
 
 
 def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: dict) -> list[dict]:
+    _target_props = {
+        "name": {"type": "string", "description": "click_on: the text on the button, link or field, as it is written there."},
+        "window": {"type": "string", "description": "click_on: application or title words. Default: the active window."},
+        "role": {"type": "string", "description": "click_on: only this kind, e.g. 'link', 'button', 'entry'."},
+        "nth": {"type": "integer", "minimum": 1, "description": "click_on: which one, when several have that name."},
+        "button": {"type": "string", "enum": list(CLICK_BUTTONS), "description": "click_on: default click."},
+    }
     return [
         {
             "name": "screen_look",
@@ -724,8 +820,8 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
         {
             "name": "act",
             "description": (
-                "Run multiple desktop steps in ONE tool call (saves round-trips!): click/double_click/"
-                "right_click/move/scroll, type (with optional press_enter), keys (hotkey combo), "
+                "Run multiple desktop steps in ONE tool call (saves round-trips!): click_on (a control by its name: "
+                "prefer it over coordinates), click/double_click/right_click/move/scroll, type (with optional press_enter), keys (hotkey combo), "
                 "open_url, wait. Optionally set look_after (a monitor) to get a "
                 "fresh screenshot right back in the same result. Before anything irreversible call confirm first."
             ),
@@ -746,6 +842,7 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
                                 "combo": {"type": "string"},
                                 "url": {"type": "string"},
                                 "seconds": {"type": "number"},
+                                **_target_props,
                             },
                             "required": ["action"],
                             "additionalProperties": False,
@@ -759,11 +856,109 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
             "annotations": {"title": "Batch desktop actions", "destructiveHint": True},
         },
         {
+            "name": "click_on",
+            "description": (
+                "Click a button, link, tab, menu item or field BY ITS NAME in a window: no screenshot, no "
+                "coordinates, much faster and surer than pointer. Several with that name: you get the list, "
+                "then give a fuller name or nth. If the window does not describe its controls (games, some "
+                "applications, a browser not restarted since accessibility was switched on), it says so: then "
+                "screen_look and pointer."
+            ),
+            "inputSchema": {"type": "object", "properties": {**_target_props, **_after}, "required": ["name"],
+                            "additionalProperties": False},
+            "annotations": {"title": "Click by name", "destructiveHint": True},
+        },
+        {
+            "name": "controls",
+            "description": (
+                "What can be clicked or filled in a window: names, kinds and positions of its buttons, links and "
+                "fields, in ~0.1 s, without a screenshot. With query, the best matches first."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": {"type": "string", "description": "Application or title words. Default: the active window."},
+                    "query": {"type": "string"},
+                    "limit": {"type": "integer", "default": 80, "minimum": 1, "maximum": 400},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "List controls", "readOnlyHint": True},
+        },
+        {
+            "name": "remember",
+            "description": (
+                "Keep one fact for all future conversations when the user asks to remember something, corrects how "
+                "you should act, or explains a name ('serwer to atlas'). One self-contained sentence. Never "
+                "passwords. forget=true removes the lines that contain the text."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}, "forget": {"type": "boolean", "default": False}},
+                "required": ["text"], "additionalProperties": False,
+            },
+            "annotations": {"title": "Remember", "destructiveHint": False},
+        },
+        {
+            "name": "routine",
+            "description": (
+                "Named sets of steps the user starts by saying the name ('poranny zestaw'), without you. "
+                "op=save with from_windows=true stores the applications open now and their monitors ('zapamiętaj to "
+                "jako…'); steps add more or replace that. Steps: {action: open_app, app, monitor, then: maximize|"
+                "fullscreen|left_half|right_half}, {action: window, window, do, monitor}, {action: open_url, url}, "
+                "{action: find_page, query}, {action: volume, level}, {action: say, text}, {action: keys, combo}, "
+                "{action: type, text}, {action: click_on, name, window}, {action: wait, seconds}. To change one: "
+                "list, then save it again."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": list(ROUTINE_OPS)},
+                    "name": {"type": "string", "description": "As the user will say it."},
+                    "steps": {"type": "array", "items": {"type": "object"}},
+                    "from_windows": {"type": "boolean", "default": False},
+                },
+                "required": ["op"], "additionalProperties": False,
+            },
+            "annotations": {"title": "Routines", "destructiveHint": False},
+        },
+        {
+            "name": "remind",
+            "description": "Say something aloud and show it at a later time, even after this conversation is over.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "What to say then, in the user's language."},
+                    "seconds": {"type": "number", "description": "From now; or give 'at'."},
+                    "at": {"type": "string", "description": "Local date and time, 2026-01-31T18:30."},
+                    "cancel_all": {"type": "boolean", "default": False},
+                },
+                "additionalProperties": False,
+            },
+            "annotations": {"title": "Remind", "destructiveHint": False},
+        },
+        {
+            "name": "notify_when_done",
+            "description": (
+                "Tell the user aloud when a T3 thread on this computer finishes or waits for an answer. Call it "
+                "after dispatching work to a project thread, with that thread's id."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"thread_id": {"type": "string"},
+                               "title": {"type": "string", "description": "A short name to say, e.g. 'eksport map'."}},
+                "required": ["thread_id"], "additionalProperties": False,
+            },
+            "annotations": {"title": "Notify when done", "destructiveHint": False},
+        },
+        {
             "name": "speak",
             "description": (
-                "Say a short sentence aloud right now, e.g. 'Pracuję nad tym, za chwilę wrócę.' "
-                "before delegating longer work. Set final=true when speaking your final answer early "
-                "(e.g. alongside t3_thread_organize) so the daemon won't read it a second time."
+                "Say something aloud. This is the ONLY way the user hears you: your written reply is never "
+                "read. Use it for what they can't see or would miss: the answer to a question, a failure, "
+                "something you need from them, a result that comes after a longer wait. Don't use it to confirm "
+                "what they see happen (a window moved, a page opened, a click): stay silent then. One short "
+                "sentence with the answer first; no greeting, no repeating the request, no offers."
             ),
             "inputSchema": {
                 "type": "object",
@@ -771,8 +966,9 @@ def _tools(_monitor_prop: dict, _look_prop: dict, _after: dict, _browser_prop: d
                     "text": {"type": "string"},
                     "wait": {"type": "boolean", "default": False,
                              "description": "true = return only after the speech has finished."},
-                    "final": {"type": "boolean", "default": False,
-                              "description": "true = this IS the final spoken answer for this turn."},
+                    "long": {"type": "boolean", "default": False,
+                             "description": f"Allows more than {SPEAK_CHARS} characters: only when the user asked "
+                                            "you to read a text or to explain more."},
                 },
                 "required": ["text"],
                 "additionalProperties": False,
@@ -871,6 +1067,12 @@ HANDLERS = {
     "window": tool_window,
     "open_app": tool_open_app,
     "act": tool_act,
+    "click_on": tool_click_on,
+    "controls": tool_controls,
+    "remember": tool_remember,
+    "routine": tool_routine,
+    "remind": tool_remind,
+    "notify_when_done": tool_notify_when_done,
     "speak": tool_speak,
     "pointer": tool_pointer,
     "type_text": tool_type_text,

@@ -82,7 +82,7 @@ fi
 
 say "Pakiety systemowe"
 missing=()
-for p in python3-pyqt6 python3-evdev python3-pillow pipewire-utils wl-clipboard libnotify; do
+for p in python3-pyqt6 python3-evdev python3-pillow python3-gobject at-spi2-core pipewire-utils wl-clipboard libnotify; do
     rpm -q "$p" >/dev/null 2>&1 || missing+=("$p")
 done
 command -v ffmpeg >/dev/null || missing+=(ffmpeg-free)

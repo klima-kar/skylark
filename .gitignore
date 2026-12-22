@@ -3,3 +3,4 @@ __pycache__/
 # Personal: your settings and what the assistant should know about you (start from the *.example files)
 /config.toml
 /asystent/CLAUDE.local.md
+/asystent/MEMORY.local.md

@@ -1,7 +1,7 @@
-"""Spoken replies: the voice assistant's answer read aloud with Piper (CPU, local).
+"""Speech: what the assistant passes to its ``speak`` tool, read aloud with Piper (CPU, local).
 
-``Speaker.say(text)`` cleans the text for speech (only the first paragraph, no markdown, links
-or paths), synthesizes it in a persistent Piper worker and plays it with pw-play.
+``Speaker.say(text)`` cleans the text for speech (no markdown, links or paths), synthesizes it in a
+persistent Piper worker and plays it with pw-play.
 ``stop()`` silences it at once (a new button press calls it: barge-in).
 """
 
@@ -21,11 +21,10 @@ from .config import RUNTIME_DIR, STATE_DIR
 log = logging.getLogger("dyktafon.tts")
 
 WORKER = Path(__file__).with_name("tts_worker.py")
-MAX_CHARS = 450  # the default spoken part: the first paragraph, kept short
-MAX_LONG_CHARS = 12000  # a reply with a `---` line: everything above it (an article, an explanation)
+MAX_CHARS = 12000  # an article read on request
 
 
-def _plain(text: str) -> str:
+def plain_speech(text: str) -> str:
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)  # [label](url) -> label
     text = re.sub(r"https?://\S+", " ", text)
@@ -40,24 +39,15 @@ def _plain(text: str) -> str:
     return text.strip()
 
 
-def speakable(text: str) -> str:
-    """What to read aloud from an agent reply.
-
-    The assistant marks it (its CLAUDE.md): everything above a line `---` when it wants more
-    read (an article, an explanation the user asked for), else just the first paragraph.
-    """
-    text = text.strip()
-    parts = re.split(r"(?m)^\s*---+\s*$", text, maxsplit=1)
-    if len(parts) == 2 and parts[0].strip():
-        spoken, limit = parts[0], MAX_LONG_CHARS
-    else:
-        spoken, limit = re.split(r"\n\s*\n", text, maxsplit=1)[0], MAX_CHARS
-    spoken = _plain(spoken)
-    if len(spoken) > limit:
-        cut = spoken[:limit]
-        end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
-        spoken = cut[: end + 1] if end > 80 else cut.rsplit(" ", 1)[0] + "…"
-    return spoken
+def first_paragraph(text: str, limit: int = 260) -> str:
+    """The gist of a written reply, for the screen or a spoken notice: its first paragraph, in whole
+    sentences where they fit."""
+    text = plain_speech(re.split(r"\n\s*\n|(?m:^\s*---+\s*$)", text.strip(), maxsplit=1)[0])
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+    return cut[: end + 1] if end > limit // 4 else cut.rsplit(" ", 1)[0] + "…"
 
 
 TTS_MAX_GAIN = 0.28  # WHY: Piper output is peak-normalized; full scale was far too loud
@@ -117,14 +107,19 @@ class Speaker:
             except OSError:
                 pass
 
-    def say(self, text: str, speed: float, on_change=lambda: None, volume: float = 0.6) -> bool:
-        """Read ``text`` aloud (blocking until done or stopped). False if nothing was said."""
-        text = speakable(text)
+    def say(self, text: str, speed: float, on_change=lambda: None, volume: float = 0.6,
+            after: bool = False) -> bool:
+        """Read ``text`` aloud (blocking until done or stopped). False if nothing was said.
+        ``after``: wait for what is being said now instead of cutting it off."""
+        text = plain_speech(text)[:MAX_CHARS]
         if not text:
             return False
-        self.stop()
+        if not after:
+            self.stop()
+        seq = self._stop_seq
         with self._lock:
-            seq = self._stop_seq
+            if self._stop_seq != seq:  # stopped, or replaced, while it waited
+                return False
             try:
                 proc = self._worker()
                 self._n += 1

@@ -11,7 +11,10 @@ At start it prints ``{"event": "ready", "screens": [{"name", "x", "y", "w", "h"}
 Requests (an optional "id" field is echoed back in the reply):
   {"op": "show", "items": [...], "seconds": 8, "replace": true}
         -> {"ok": true, "group": N}.  seconds=0 keeps the items until cleared.
-  {"op": "clear"}   fade out everything          -> {"ok": true}
+        "tag": "hud" names the group: it replaces only the group with the same tag, at once and
+        without a fade, and other shows leave it alone.
+  {"op": "clear"}   fade out everything but "hud"; with "tag" only that group -> {"ok": true}
+  {"op": "veil", "on": true}   hide the "hud" group for a moment (screenshots)  -> {"ok": true}
   {"op": "ping"}                                  -> {"ok": true}
   {"op": "quit"}                                  -> {"ok": true}, then exit
 Errors: {"ok": false, "error": "..."}.  EOF on stdin also exits.
@@ -31,6 +34,9 @@ name; default #ff5a3c):
                                 in that rectangle; "view" = its coordinate system when the
                                 markup is not a whole <svg> with its own viewBox
   {"type": "cursor", "x":, "y":}  violet "assistant pointer" (tip at x,y)
+  {"type": "status", "text": "", "sub": "", "busy": true, "screen": ""}  a pill at the top centre:
+                                what the assistant heard and what it is doing
+  {"type": "tags", "tags": [[x, y, "7"], ...]}  small numbers next to things
 
 The module can also be imported: ``OverlayClient`` spawns and talks to the process.
 """
@@ -157,12 +163,12 @@ class OverlayClient:
 
     # -- requests
 
-    def show(self, items, seconds: float = 8, replace: bool = True) -> dict:
+    def show(self, items, seconds: float = 8, replace: bool = True, tag: str = "") -> dict:
         return self.request({"op": "show", "items": list(items), "seconds": seconds,
-                             "replace": bool(replace)})
+                             "replace": bool(replace), "tag": tag})
 
-    def clear(self) -> dict:
-        return self.request({"op": "clear"})
+    def clear(self, tag: str = "") -> dict:
+        return self.request({"op": "clear", "tag": tag})
 
     def request(self, msg: dict) -> dict:
         data = (json.dumps(msg, ensure_ascii=False) + "\n").encode()
@@ -717,13 +723,116 @@ class CursorItem(Item):
         p.drawPolygon(poly)
 
 
+class StatusItem(Item):
+    """A quiet pill under the top edge: a dot, one line, and a fainter line below it."""
+
+    MAXW = 620
+
+    def __init__(self, ctrl, d):
+        super().__init__(ctrl, d, CURSOR_COLOR)
+        self.animated = d.get("busy") is True
+        name = _str(d, "screen")
+        screens = ctrl.screens
+        screen = screens.get(name) or screens[ctrl.screen_names[0]]
+        self.fonts = []
+        for px, weight in ((17, QFont.Weight.Medium), (14, QFont.Weight.Normal)):
+            f = QFont()
+            f.setPixelSize(px)
+            f.setWeight(weight)
+            self.fonts.append((f, QFontMetricsF(f)))
+        self.lines = []
+        for key, (f, fm) in zip(("text", "sub"), self.fonts):
+            text = " ".join(_str(d, key).split())
+            if text:
+                # The end matters most while the user is still speaking, the beginning later.
+                mode = Qt.TextElideMode.ElideLeft if d.get("live") is True else Qt.TextElideMode.ElideRight
+                self.lines.append((f, fm, fm.elidedText(text, mode, self.MAXW)))
+        if not self.lines:
+            raise _Invalid("status: 'text' is empty")
+        w = max(fm.horizontalAdvance(t) for _, fm, t in self.lines) + 58
+        h = sum(fm.height() for _, fm, _ in self.lines) + 20
+        self.rect = QRectF(screen.center().x() - w / 2, screen.top() + 14, w, h)
+
+    def bounds(self):
+        return self.rect.adjusted(-10, -8, 10, 12)
+
+    def anim_bounds(self):
+        r = self.rect
+        return QRectF(r.left() + 6, r.center().y() - 14, 32, 28)
+
+    def paint(self, p, screen, t):
+        r = self.rect
+        radius = min(r.height() / 2, 20)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for width, alpha in ((10, 14), (5, 26)):
+            p.setPen(QPen(QColor(0, 0, 0, alpha), width))
+            p.drawRoundedRect(r.translated(0, 2), radius, radius)
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1))
+        p.setBrush(QColor(18, 18, 24, 236))
+        p.drawRoundedRect(r, radius, radius)
+        ph = 0.5 + 0.5 * math.sin(2 * math.pi * t / PULSE_PERIOD) if self.animated else 0.0
+        c = QPointF(r.left() + 22, r.center().y())
+        halo = QColor(self.color)
+        halo.setAlphaF(0.12 + 0.25 * ph)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(c, 7 + 4 * ph, 7 + 4 * ph)
+        p.setBrush(self.color)
+        p.drawEllipse(c, 5, 5)
+        y = r.top() + 10
+        for i, (f, fm, text) in enumerate(self.lines):
+            p.setFont(f)
+            p.setPen(QColor(246, 246, 250) if i == 0 else QColor(180, 180, 194))
+            p.drawText(QPointF(r.left() + 40, y + fm.ascent()), text)
+            y += fm.height()
+
+
+class TagsItem(Item):
+    """Numbers next to things on the screen, for "click seven"."""
+
+    def __init__(self, ctrl, d):
+        super().__init__(ctrl, d, "yellow")
+        raw = d.get("tags")
+        if not isinstance(raw, list) or not raw or len(raw) > 500:
+            raise _Invalid("tags: needs a list of 1 to 500 [x, y, text]")
+        self.font = QFont()
+        self.font.setPixelSize(14)
+        self.font.setWeight(QFont.Weight.Bold)
+        fm = QFontMetricsF(self.font)
+        self.tags = []
+        for tag in raw:
+            if not isinstance(tag, list) or len(tag) != 3:
+                raise _Invalid("tags: each one is [x, y, text]")
+            x, y = _num({"x": tag[0]}, "x"), _num({"y": tag[1]}, "y")
+            text = str(tag[2])[:8]
+            self.tags.append((QRectF(x, y, fm.horizontalAdvance(text) + 8, fm.height() + 1), text))
+
+    def bounds(self):
+        b = QRectF()
+        for r, _ in self.tags:
+            b = b.united(r)
+        return b.adjusted(-2, -2, 2, 2)
+
+    def paint(self, p, screen, t):
+        p.setFont(self.font)
+        for r, text in self.tags:
+            if not r.intersects(screen):
+                continue
+            p.setPen(QPen(QColor(0, 0, 0, 200), 1))
+            p.setBrush(self.color)
+            p.drawRoundedRect(r, 3, 3)
+            p.setPen(QColor(10, 10, 14))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+
+
 ITEM_TYPES = {"text": TextItem, "circle": CircleItem, "box": BoxItem, "arrow": ArrowItem,
-              "highlight": HighlightItem, "svg": SvgItem, "cursor": CursorItem}
+              "highlight": HighlightItem, "svg": SvgItem, "cursor": CursorItem,
+              "status": StatusItem, "tags": TagsItem}
 
 
 class Group:
-    def __init__(self, gid: int, items: list[Item]):
-        self.id, self.items = gid, items
+    def __init__(self, gid: int, items: list[Item], tag: str = ""):
+        self.id, self.items, self.tag = gid, items, tag
         self.t0 = time.monotonic()
         self.fade_t: float | None = None
         self.fade_from = 1.0
@@ -839,6 +948,7 @@ class Controller(QObject):
         self.wanted = names
         self.windows: dict[str, OverlayWindow] = {}
         self.groups: list[Group] = []
+        self.veiled = False  # the "hud" group is hidden: a screenshot is being taken
         self.next_gid = 1
         self.tick = QTimer(self)
         self.tick.setInterval(FRAME_MS)
@@ -932,8 +1042,13 @@ class Controller(QObject):
         if op == "show":
             return self._show(req)
         if op == "clear":
-            self.clear()
+            self.clear(_str(req, "tag"))
             return {"ok": True}
+        if op == "veil":
+            self.veiled = req.get("on") is True
+            self._update_visibility()
+            self._dirty([g.bounds for g in self.groups if g.tag == "hud"])
+            return {"ok": True, "hidden": any(g.tag == "hud" for g in self.groups)}
         if op in ("quit", "ping"):
             return {"ok": True}
         raise _Invalid(f"unknown op {op!r}")
@@ -961,9 +1076,17 @@ class Controller(QObject):
                 items.append(cls(self, d))
             except _Invalid as e:
                 raise _Invalid(f"item {i}: {e}") from None
-        if replace:
+        tag = _str(req, "tag")
+        g = Group(self.next_gid, items, tag)
+        if tag:
+            for old in [o for o in self.groups if o.tag == tag]:
+                if old.timer:
+                    old.timer.stop()
+                g.t0 = old.t0 if not old.fade_t else g.t0  # it goes on, without a new fade-in
+                self.groups.remove(old)
+                self._dirty([old.bounds])
+        elif replace:
             self.clear()
-        g = Group(self.next_gid, items)
         self.next_gid += 1
         if seconds > 0:
             g.timer = QTimer(self)
@@ -982,10 +1105,11 @@ class Controller(QObject):
                 g.start_fade(time.monotonic())
                 self.tick.start()
 
-    def clear(self):
+    def clear(self, tag: str = ""):
         now = time.monotonic()
         for g in self.groups:
-            g.start_fade(now)
+            if g.tag == tag if tag else g.tag != "hud":
+                g.start_fade(now)
         if self.groups:
             self.tick.start()
 
@@ -1024,11 +1148,14 @@ class Controller(QObject):
 
     def _update_visibility(self):
         for w in self.windows.values():
-            need = any(g.bounds.intersects(w.srect) for g in self.groups)
+            need = any(g.bounds.intersects(w.srect) for g in self.groups if not self._hidden(g))
             if need and not w.isVisible():
                 w.show_overlay()
             elif not need and w.isVisible():
                 w.hide()
+
+    def _hidden(self, g: Group) -> bool:
+        return self.veiled and g.tag == "hud"
 
     def _active_highlight(self):
         best = None
@@ -1049,7 +1176,7 @@ class Controller(QObject):
             it.paint(p, screen, now - g.t0)
             p.restore()
         for g in self.groups:
-            if not g.bounds.intersects(screen):
+            if self._hidden(g) or not g.bounds.intersects(screen):
                 continue
             p.setOpacity(g.alpha(now))
             t = now - g.t0

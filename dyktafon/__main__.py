@@ -4,6 +4,7 @@
   dyktafon press | release   start / finish a recording (Solaar rules call these)
   dyktafon toggle            start or finish a recording
   dyktafon cancel            drop the recording / stop typing
+  dyktafon stop              stop the assistant: its speech, clicks, typing and turn
   dyktafon ask [-c] TEXT     send TEXT to the T3 voice assistant: a new thread (like Ctrl + button),
                              with -c the last assistant thread (like Shift + button)
   dyktafon transcribe FILE   transcribe a WAV file and print the text (no typing);
@@ -95,7 +96,7 @@ def main(argv: list[str]) -> int:
             if reply is not None:
                 break
     if reply is None:
-        if cmd in ("release", "cancel"):
+        if cmd in ("release", "cancel", "stop"):
             return 0
         print("dyktafon nie działa (systemctl --user start dyktafon)", file=sys.stderr)
         return 1
