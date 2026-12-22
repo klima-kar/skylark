@@ -11,13 +11,21 @@ Page {
         .concat(sorted.filter(m => m.installed).map(m => ({ id: m.id, label: m.label + " · " + m.lang })))
     readonly property var more: sorted.filter(m => !m.installed)
     title: qsTr("Voice")
-    sub: qsTr("The assistant speaks up only when it has something to say: an answer, a problem or a question.")
+    sub: qsTr("What the assistant says aloud, and how.")
 
     Group {
         Setting {
             title: qsTr("The assistant speaks aloud")
             note: !p.v.assistant_enabled ? qsTr("The assistant is off, so there is nobody to speak.") : p.v.tts_enabled ? "" : qsTr("The answers are only on the screen.")
             Toggle { checked: p.v.tts_enabled; onPicked: on => app.set("tts_enabled", on) }
+        }
+        Setting {
+            visible: p.v.tts_enabled; title: qsTr("When it speaks")
+            note: p.v.speak_replies === "always" ? qsTr("After every command it has worked on.") : qsTr("When you would miss something: an answer, a problem, a question.")
+            Segments {
+                options: [{ id: "needed", label: qsTr("When needed") }, { id: "always", label: qsTr("Always") }]
+                value: p.v.speak_replies; onPicked: id => app.set("speak_replies", id)
+            }
         }
         Setting {
             visible: p.v.tts_enabled; title: qsTr("Voice")

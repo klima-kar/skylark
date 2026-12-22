@@ -101,12 +101,12 @@ class Text(str):
         return self
 
 
-def tr(text: str, **values) -> Text:
+def tr(text: str, /, **values) -> Text:
     """``text`` in the program's language, with {placeholders} filled."""
     return Text(text, values, _now)
 
 
-def tr_in(language: str, text: str, **values) -> Text:
+def tr_in(language: str, text: str, /, **values) -> Text:
     return Text(text, values, language)
 
 

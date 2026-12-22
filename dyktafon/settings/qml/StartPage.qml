@@ -9,7 +9,7 @@ Page {
     readonly property color tint: !st.alive || st.paused ? theme.soft
         : st.recording ? (st.kind === "new" ? theme.fresh : st.kind === "continue" ? theme.more : theme.accent)
         : st.stage || st.pending ? theme.work : theme.ink
-    readonly property string way: v.shortcut_dictate.split("+").join(" + ")
+    readonly property string way: v.shortcut_dictate.split("+").join(" + ") || app.mouse.button
     // It also waits for its model to load, while you speak.
     readonly property bool loading: st.gpu === "loading" || st.cpu === "loading"
 
@@ -36,14 +36,14 @@ Page {
                 font.pixelSize: 30; font.weight: Font.DemiBold; font.letterSpacing: -0.5
                 color: p.theme.ink
                 text: !p.st.alive ? qsTr("The service is not running") : p.st.recording ? qsTr("Speak, I am listening") : p.st.paused ? qsTr("Paused")
-                    : p.st.stage || p.st.pending ? qsTr("One moment…") : p.v.shortcut_hold || !p.way ? qsTr("Hold and speak") : qsTr("Press and speak")
+                    : p.st.stage || p.st.pending ? qsTr("One moment…") : p.v.shortcut_hold || !p.v.shortcut_dictate ? qsTr("Hold and speak") : qsTr("Press and speak")
             }
             Text {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap; lineHeight: 1.25
                 color: p.theme.soft
                 text: !p.st.alive ? qsTr("Start it to dictate.")
-                    : !p.way ? qsTr("Hold the mouse button and speak. The text appears where the cursor is.")
-                    : p.v.shortcut_hold ? qsTr("Hold %1 and speak. The text appears where the cursor is.").arg(p.way)
+                    : !p.way ? qsTr("No shortcut is set. Choose one on the Dictation page.")
+                    : p.v.shortcut_hold || !p.v.shortcut_dictate ? qsTr("Hold %1 and speak. The text appears where the cursor is.").arg(p.way)
                     : qsTr("Press %1, speak, press again. The text appears where the cursor is.").arg(p.way)
             }
             Row {
@@ -63,7 +63,7 @@ Page {
         title: qsTr("Now")
         Setting {
             title: qsTr("Dictation")
-            note: [p.way || qsTr("mouse button"), (app.languages.find(l => l.id === p.v.language) || { label: p.v.language }).label].join(" · ")
+            note: [p.way || qsTr("no shortcut"), (app.languages.find(l => l.id === p.v.language) || { label: p.v.language }).label].join(" · ")
             Btn { text: qsTr("Change"); onClicked: p.go("dictation") }
         }
         Setting {

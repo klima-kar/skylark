@@ -17,6 +17,7 @@ from urllib.parse import quote_plus, urlsplit
 
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage
 
+from . import config
 from .desk import DeskError
 from .hands import Ambiguous, Hands, Refused
 from .i18n import tr
@@ -219,8 +220,9 @@ class Local:
         return self._window({"query": i["query"], "action": "move" if i.get("monitor") else "focus", "monitor": i.get("monitor")})
 
     def _search(self, i: dict) -> Done:
-        where = {"google": "https://www.google.com/search?q=", "youtube": "https://www.youtube.com/results?search_query="}
-        self.desk.open_url(where[i["where"]] + quote_plus(i["query"]))
+        engine = config.SEARCH.get(self.cfg.search_engine, self.cfg.search_engine)  # or an address of the user's own
+        where = "https://www.youtube.com/results?search_query=" if i["where"] == "youtube" else engine
+        self.desk.open_url(where + quote_plus(i["query"]))
         return Done(tr("Searching: {text}", text=i['query']), note=f"searched {i['where']} for “{i['query']}”")
 
     def _routine(self, i: dict) -> Done:

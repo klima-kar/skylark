@@ -37,6 +37,7 @@ class Settings(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.sent: list[dict] = []
         self.fetched: list[str] = []
+        self.solaar, self.button = False, ""
         shutil.copy(config.EXAMPLE, self.tmp / "config.toml")
         voices = self.tmp / "voices"
         voices.mkdir()
@@ -54,6 +55,9 @@ class Settings(unittest.TestCase):
                 (config, "CONFIG_FILE", self.tmp / "config.toml"), (config, "CONFIG_DIR", self.tmp), (config, "VOICES_DIR", voices),
                 (config, "HISTORY_FILE", self.tmp / "history.jsonl"), (window, "send", answer), (window.fetch, "voice", fetch_voice),
                 (window.audio, "microphones", lambda: [("mic.usb", "USB microphone")]), (window.t3, "providers", lambda: []),
+                (window.mouse, "installed", lambda: self.solaar), (window.mouse, "button", lambda: self.button),
+                (window.mouse, "buttons", lambda: [("MX Vertical", "DPI Switch")]), (window.mouse, "connect", self.connect),
+                (window.mouse, "disconnect", lambda: setattr(self, "button", "")),
                 (doctor, "run", lambda: [doctor.Check("core", i18n.tr("System packages"), "ok")])):
             p = mock.patch.object(target, name, value)
             p.start()
@@ -68,8 +72,12 @@ class Settings(unittest.TestCase):
         self.win = sip.cast(self.engine.rootObjects()[0], QQuickWindow)
         self.wait(200)
 
+    def connect(self, _device, key):
+        self.button = key
+
     def close(self):
         self.back._poll.stop()
+        self.back.set("ui_language", "en")  # takes the translation out of the application
         self.win.close()
         self.engine.deleteLater()
         self.wait(50)
@@ -104,6 +112,27 @@ class Settings(unittest.TestCase):
                     if code != "en":
                         words = i18n.catalogue(code)
                         self.assertEqual({t for t in shown if t in words and words[t] != t and t not in words.values()}, set())
+
+    def test_solaar_shows_only_when_there_is_one(self):
+        self.win.setProperty("page", "dictation")
+        self.wait(200)
+        self.assertIn("Any mouse", self.texts())
+        self.assertNotIn("Logitech through Solaar", self.texts())
+        self.solaar = True
+        self.back.listsChanged.emit()
+        self.wait(100)
+        self.assertIn("Logitech through Solaar", self.texts())
+        self.assertNotIn("This key held together with the mouse button.", self.texts())  # Ctrl and Shift mean something only with such a button
+        self.back.findButtons()
+        self.wait(2000, lambda: self.back.mouse["found"] and not self.back.busy)
+        self.assertEqual(self.back.mouse["found"], [{"id": "MX Vertical\nDPI Switch", "label": "DPI Switch · MX Vertical"}])
+        self.back.useButton("MX Vertical\nDPI Switch")
+        self.wait(2000, lambda: self.back.mouse["button"] and not self.back.busy)
+        self.wait(100)
+        self.assertTrue({"You hold “DPI Switch” and speak.", "Disconnect", "This key held together with the mouse button."} <= self.texts(), self.texts())
+        self.back.useButton("")
+        self.wait(2000, lambda: not self.back.mouse["button"] and not self.back.busy)
+        self.assertEqual((self.button, self.warnings), ("", []))
 
     def test_the_language_and_the_voice(self):
         self.assertEqual(self.back.voice["name"], "en_US-lessac-medium")

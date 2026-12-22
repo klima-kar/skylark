@@ -33,19 +33,21 @@ REPO = Path(__file__).parent.parent
 EXAMPLE = REPO / "config.example.toml"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "dyktafon"
 VOICES_DIR = DATA_DIR / "tts/piper-voices"
-# Settings of older versions that no longer do anything.
-RETIRED = {"t3_appimage"}
 # What the settings left empty mean in each language (others use the English ones). A style hint in the
 # language spoken is what makes Whisper punctuate; the words are the ones commands are made of.
 STYLE = {"en": "Dictated text with correct punctuation and capitalization.",
          "pl": "Dyktowany tekst z poprawną interpunkcją i polskimi znakami.", "": ""}
 COMMAND_STYLE = {"en": "A command for the voice assistant.", "pl": "Polecenie dla asystenta głosowego.", "": ""}
 COMMAND_WORDS = {
-    "en": ["open", "scroll down", "move the window", "click", "screenshot", "Firefox", "Chrome", "Steam", "Home Assistant", "YouTube",
-           "KDE", "Wayland", "CLI", "yes", "no"],
-    "pl": ["otwórz", "przescrolluj", "przenieś okno", "kliknij", "zrzut ekranu", "Firefox", "Chrome", "Steam", "Home Assistant", "YouTube",
-           "KDE", "Wayland", "CLI", "tak", "nie"],
-    "": ["Firefox", "Chrome", "Steam", "Home Assistant", "YouTube", "KDE", "Wayland", "CLI"]}
+    "en": ["open", "scroll down", "move the window", "click", "screenshot", "Firefox", "Chrome", "YouTube", "yes", "no"],
+    "pl": ["otwórz", "przescrolluj", "przenieś okno", "kliknij", "zrzut ekranu", "Firefox", "Chrome", "YouTube", "tak", "nie"],
+    "": ["Firefox", "Chrome", "YouTube"]}
+
+
+# "search the web for…": the address the words are added to.
+SEARCH = {"google": "https://www.google.com/search?q=", "duckduckgo": "https://duckduckgo.com/?q=", "bing": "https://www.bing.com/search?q=",
+          "startpage": "https://www.startpage.com/sp/search?query=", "ecosia": "https://www.ecosia.org/search?q=",
+          "kagi": "https://kagi.com/search?q="}
 
 
 @dataclass
@@ -66,7 +68,7 @@ class Config:
     beam_size: int = 1
     stream: str = "gpu"
     phrase_pause_ms: float = 320
-    keep_clips: int = 40
+    keep_clips: int = 0
     assistant_enabled: bool = True
     assistant_project: str = str(Path(__file__).parent.parent / "asystent")
     assistant_provider: str = "claudeAgent"
@@ -82,6 +84,7 @@ class Config:
     shortcut_hold: bool = True
     browser: str = "auto"
     browser_history: bool = True
+    search_engine: str = "google"
     places: dict[str, str] = field(default_factory=dict)
     screen_share: bool = True
     quick_commands: bool = True
@@ -89,8 +92,9 @@ class Config:
     accessibility: bool = True
     desk_screens: list[str] = field(default_factory=list)
     tts_enabled: bool = True
+    speak_replies: str = "needed"
     tts_voice: str = ""
-    tts_speed: float = 2.0
+    tts_speed: float = 1.0
     tts_volume: float = 0.6
     tts_python: str = "~/.local/share/dyktafon/tts/piper-venv/bin/python"
     tts_max_wait_minutes: float = 20
@@ -200,7 +204,7 @@ def load() -> tuple[Config, str | None]:
     known = {f.name for f in fields(Config)}
     cfg = Config(**{k: v for k, v in data.items() if k in known})
     i18n.use(cfg.ui_language)
-    unknown = sorted(set(data) - known - RETIRED)
+    unknown = sorted(set(data) - known)
     return cfg, (Unknown(tr("unknown settings: {names}", names=", ".join(unknown))) if unknown else None)
 
 

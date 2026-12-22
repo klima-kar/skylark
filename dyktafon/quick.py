@@ -201,9 +201,9 @@ _RULES: list[tuple[str, object]] = [
     (r"search (?:on )?(?:youtube|you tube) for (.+)|(?:search for|find|look for) (.+) on (?:youtube|you tube)",
      lambda m: {"do": "search", "where": "youtube", "query": m.group(1) or m.group(2)}),
     (r"search (?:on )?(?:google|the web|the internet|online) for (.+)|(?:search for|look up) (.+) (?:on google|on the web|online)",
-     lambda m: {"do": "search", "where": "google", "query": m.group(1) or m.group(2)}),
+     lambda m: {"do": "search", "where": "web", "query": m.group(1) or m.group(2)}),
     (r"(?:wygoogluj|(?:wy|po)?szukaj w (?:google|googlach|googlu|internecie|sieci)|google) (.+)",
-     lambda m: {"do": "search", "where": "google", "query": m.group(1)}),
+     lambda m: {"do": "search", "where": "web", "query": m.group(1)}),
     (r"(?:(?:wy|po)?szukaj|znajdz) na (?:youtube|you tube|jutubie|youtubie) (.+)",
      lambda m: {"do": "search", "where": "youtube", "query": m.group(1)}),
     # -- the rest

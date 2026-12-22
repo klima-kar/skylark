@@ -8,9 +8,6 @@
 #   ./install.sh --gpu        the same, and Whisper on the graphics card (AMD: an image of ~20 GB; NVIDIA: CUDA wheels)
 #   ./install.sh --links      only the links and your own files (first step, or after moving the repo)
 #   ./install.sh --uninstall  stop the service and remove what this script linked and registered
-#
-# A Logitech mouse button through Solaar, when DYKTAFON_MOUSE names the mouse as `solaar show` does:
-#   DYKTAFON_MOUSE="MX Vertical" DYKTAFON_MOUSE_KEY="DPI Switch" DYKTAFON_MOUSE_DPI=800 ./install.sh
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -74,17 +71,6 @@ links() {
     for pair in "${LINKS[@]}"; do
         link "$REPO/${pair%%|*}" "${pair#*|}"
     done
-    # An older install linked the Solaar rules too: renew that link after the repo moves.
-    if [ -L "$CONF/solaar/rules.yaml" ] && [[ $(readlink "$CONF/solaar/rules.yaml") == */install/solaar-rules.yaml ]]; then
-        link "$REPO/install/solaar-rules.yaml" "$CONF/solaar/rules.yaml"
-    fi
-    # WHY: T3 can't change a project's root. A project made at another path (assistant_project in
-    # config.toml) is a link to asystent/, renewed here after the repo moves.
-    local project
-    project=$(setting assistant_project)
-    if [ -L "$project" ]; then
-        link "$REPO/asystent" "$project"
-    fi
     case ":$PATH:" in
         *":$HOME/.local/bin:"*) ;;
         *) warn "$(t "~/.local/bin is not in this shell's PATH: use $BIN" "~/.local/bin nie jest w PATH tej powłoki: używaj $BIN")" ;;
@@ -129,6 +115,7 @@ print(*missing_packages())')
         missing+=(podman)  # Whisper on an AMD card runs in a container
     fi
     if [ ${#missing[@]} -gt 0 ]; then
+        echo "   ${missing[*]}"
         as_root dnf install -y "${missing[@]}"
     else
         echo "   $(t "complete" "komplet")"
@@ -148,6 +135,9 @@ udevadm settle' sh "$REPO/install/60-dyktafon.rules"
 }
 
 uninstall() {
+    if [ -x "$BIN" ] && grep -qs "dyktafon.* press" "$CONF/solaar/rules.yaml"; then
+        "$BIN" mouse disconnect || true
+    fi
     say "$(t "Service" "Usługa")"
     systemctl --user disable --now dyktafon.service 2>/dev/null || true
     if command -v claude >/dev/null; then
@@ -155,7 +145,7 @@ uninstall() {
     fi
     say "$(t "Links" "Dowiązania")"
     local pair dst
-    for pair in "${LINKS[@]}" "install/solaar-rules.yaml|$CONF/solaar/rules.yaml"; do
+    for pair in "${LINKS[@]}"; do
         dst=${pair#*|}
         if [ -L "$dst" ] && [ "$(readlink -f "$dst")" = "$(readlink -f "$REPO/${pair%%|*}")" ]; then
             rm "$dst"
@@ -174,7 +164,7 @@ Zostało (usuń sam, jeśli niepotrzebne):
    $REPO/config.toml, $REPO/asystent/*.local.md  Twoje ustawienia i notatki
    obraz podmana $IMAGE_DEFAULT (podman rmi)
    projekt asystenta w T3 Code (t3 project remove)
-   reguły Dyktafonu w $CONF/solaar/rules.yaml, /etc/udev/rules.d/60-dyktafon.rules, /etc/modules-load.d/dyktafon.conf
+   /etc/udev/rules.d/60-dyktafon.rules, /etc/modules-load.d/dyktafon.conf
 EOF
     else
         cat <<EOF
@@ -186,7 +176,7 @@ Left behind (remove it yourself if you don't need it):
    $REPO/config.toml, $REPO/asystent/*.local.md  your settings and notes
    the podman image $IMAGE_DEFAULT (podman rmi)
    the assistant's project in T3 Code (t3 project remove)
-   dyktafon's rules in $CONF/solaar/rules.yaml, /etc/udev/rules.d/60-dyktafon.rules, /etc/modules-load.d/dyktafon.conf
+   /etc/udev/rules.d/60-dyktafon.rules, /etc/modules-load.d/dyktafon.conf
 EOF
     fi
 }
@@ -253,41 +243,6 @@ print(*dict.fromkeys([c.cpu_model, *([c.gpu_model, c.gpu_fallback_model] if read
     done
 }
 
-mouse() {
-    [ -n "${DYKTAFON_MOUSE:-}" ] || return 0
-    say "$(t "Mouse (Solaar)" "Mysz (Solaar)")"
-    local mouse=$DYKTAFON_MOUSE key=${DYKTAFON_MOUSE_KEY:-DPI Switch} rules=$CONF/solaar/rules.yaml
-    command -v solaar >/dev/null || die "$(t "Solaar is missing: sudo dnf install solaar" "brak Solaara: sudo dnf install solaar")"
-    if [ -e "$rules" ] && grep -q dyktafon "$rules"; then
-        echo "   $(t "the rules are in $rules" "reguły są w $rules")"
-    else
-        # Added to your own rules, not in their place.
-        mkdir -p "$(dirname "$rules")"
-        if [ -e "$rules" ]; then
-            cp --backup=numbered "$rules" "$rules.bak"
-            sed "1d; s/DPI Switch/$key/" "$REPO/install/solaar-rules.yaml" >>"$rules"
-        else
-            sed "s/DPI Switch/$key/" "$REPO/install/solaar-rules.yaml" >"$rules"
-        fi
-        echo "   $(t "added to $rules" "dopisane do $rules")"
-    fi
-    if ! solaar show "$mouse" >/dev/null 2>&1; then
-        warn "$(t "Solaar does not see $mouse (names: solaar show)" "$mouse niewidoczna dla Solaara (nazwy: solaar show)")"
-        return 0
-    fi
-    if [ -n "${DYKTAFON_MOUSE_DPI:-}" ]; then
-        solaar config "$mouse" dpi "$DYKTAFON_MOUSE_DPI" >/dev/null && echo "   DPI $DYKTAFON_MOUSE_DPI"
-    fi
-    # WHY both: Solaar takes the value's name in the desktop's language.
-    if solaar config "$mouse" divert-keys "$key" Diverted >/dev/null 2>&1 \
-        || solaar config "$mouse" divert-keys "$key" Przekierowany >/dev/null 2>&1; then
-        echo "   $(t "“$key” goes to the rules" "„$key” przekierowany do reguł")"
-    else
-        warn "$(t "could not divert “$key”: set it in Solaar's window (Key/Button Diversion)" "nie udało się przekierować „$key”: ustaw to w oknie Solaara (Key/Button Diversion)")"
-    fi
-    systemctl --user try-restart app-solaar@autostart.service 2>/dev/null || true
-}
-
 assistant() {
     [ "$(setting assistant_enabled)" = True ] || return 0
     say "$(t "The assistant in T3 Code" "Asystent w T3 Code")"
@@ -348,7 +303,6 @@ links
 speech
 [ -z "$GPU" ] || graphics
 models
-mouse
 assistant
 service
 say "$(t "Check" "Sprawdzenie")"

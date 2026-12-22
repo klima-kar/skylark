@@ -81,6 +81,10 @@ Page {
             Choice { options: app.browsers; value: p.v.browser; onPicked: id => app.set("browser", id) }
         }
         Setting {
+            title: qsTr("Search the web with")
+            Choice { options: app.searchEngines; value: p.v.search_engine; onPicked: id => app.set("search_engine", id) }
+        }
+        Setting {
             title: qsTr("Search the bookmarks and history")
             note: qsTr("The assistant finds pages by name. The model gets only the few best matches.")
             Toggle { checked: p.v.browser_history; onPicked: on => app.set("browser_history", on) }

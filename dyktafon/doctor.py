@@ -12,13 +12,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import config, gpu, layout, t3
+from . import config, gpu, layout, mouse, t3
 from .i18n import tr
 
 RPMS = ("python3-pyqt6", "python3-evdev", "python3-numpy", "python3-pillow", "python3-gobject", "at-spi2-core",
         "qt6-qtdeclarative", "layer-shell-qt", "pipewire-utils", "wl-clipboard", "libnotify")
 # command, package: any build of these will do.
-COMMANDS = (("uv", "uv"), ("ffmpeg", "ffmpeg-free"), ("yt-dlp", "yt-dlp"))
+COMMANDS = (("uv", "uv"),)
 
 
 # What a keyboard layout needs besides a–z to write a language.
@@ -81,17 +81,15 @@ def _typing(cfg: config.Config) -> Iterator[Check]:
 
 def _trigger(cfg: config.Config) -> Iterator[Check]:
     keys_ = [s for s in (cfg.shortcut_dictate, cfg.shortcut_new, cfg.shortcut_continue) if s]
-    solaar = (Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "solaar/rules.yaml")
-    try:
-        mouse = "dyktafon" in solaar.read_text(encoding="utf-8")
-    except OSError:
-        mouse = False
-    if not keys_ and not mouse:
-        yield Check("core", tr("How to start talking"), "fail", tr("There is neither a keyboard shortcut nor a mouse button."),
+    button = mouse.button()
+    if not keys_ and not button:
+        yield Check("core", tr("How to start talking"), "fail", tr("No shortcut is set."),
                     "dyktafon set shortcut_dictate 'Meta+Alt+Space'")
         return
-    yield Check("core", tr("How to start talking"), "ok", " · ".join([*([tr("mouse button (Solaar)")] if mouse else []), *keys_]))
-    if mouse and cfg.assistant_enabled and not (cfg.shortcut_new and cfg.shortcut_continue):
+    yield Check("core", tr("How to start talking"), "ok", " · ".join([*([f"{button} (Solaar)"] if button else []), *keys_]))
+    if button and not mouse.running():
+        yield Check("core", tr("Mouse button"), "warn", tr("Solaar is not running, so the button does nothing."), "solaar --window=hide")
+    if button and cfg.assistant_enabled and not (cfg.shortcut_new and cfg.shortcut_continue):
         from evdev import ecodes, list_devices, InputDevice
 
         def is_keyboard(path: str) -> bool:

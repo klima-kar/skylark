@@ -1,7 +1,7 @@
 """dyktafon: hold a button, speak, let go - the text is typed at the cursor.
 
   dyktafon daemon            run the tray daemon (systemd: dyktafon.service)
-  dyktafon press | release   start / finish a recording (Solaar rules call these)
+  dyktafon press | release   start / finish a recording (for a button or a program of yours)
   dyktafon toggle            start or finish a recording
   dyktafon cancel            drop the recording / stop typing
   dyktafon stop              stop the assistant: its speech, clicks, typing and turn
@@ -17,6 +17,7 @@
   dyktafon set KEY VALUE     change one setting (config.toml) and apply it; get KEY shows it
   dyktafon doctor [--json]   check what is missing and how to fix it (exit 1 = something is)
   dyktafon fetch voice|whisper [NAME]   download a voice or a Whisper model (no NAME: list them)
+  dyktafon mouse             a Logitech mouse's button through Solaar: its buttons, connect, disconnect
   dyktafon reload            re-read ~/.config/dyktafon/config.toml
   dyktafon quit              stop the daemon
 """
@@ -127,6 +128,11 @@ def main(argv: list[str]) -> int:
         return setting(cmd, argv[1:])
     if cmd == "fetch":
         return fetch(argv[1:])
+    if cmd == "mouse":
+        from . import config, mouse
+
+        config.load()
+        return mouse.main(argv[1:])
 
     if cmd == "transcribe":
         if len(argv) < 2:

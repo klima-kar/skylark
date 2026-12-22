@@ -41,16 +41,39 @@ Page {
     Group {
         title: qsTr("Mouse button")
         Setting {
-            note: qsTr("The installer connects a Logitech mouse (Solaar). On another mouse assign a side button to one of the shortcuts above: System Settings → Mouse → additional buttons.")
+            title: qsTr("Any mouse")
+            note: qsTr("Let a side button press one of the shortcuts above: System Settings → Mouse → additional buttons.")
+            Btn { text: qsTr("Open"); onClicked: app.openMouseSettings() }
+        }
+        // Only for those who have Solaar.
+        Setting {
+            visible: app.mouse.solaar
+            title: qsTr("Logitech through Solaar")
+            note: app.busy.mouse ? qsTr("Solaar is asking the devices. It can take a dozen or so seconds.")
+                : app.mouse.button ? qsTr("You hold “%1” and speak.").arg(app.mouse.button)
+                : app.mouse.found.length ? qsTr("The button stops doing what it did until now.")
+                : qsTr("A button that also works with Ctrl or Shift held. It dictates without a shortcut.")
+            Row {
+                spacing: 8
+                Choice {
+                    visible: !app.mouse.button && app.mouse.found.length > 0; enabled: !app.busy.mouse
+                    width: 270; options: app.mouse.found; none: qsTr("Choose a button"); onPicked: id => app.useButton(id)
+                }
+                Btn {
+                    visible: !!app.mouse.button || !app.mouse.found.length; enabled: !app.busy.mouse
+                    text: app.busy.mouse || (app.mouse.button ? qsTr("Disconnect") : qsTr("Find the buttons"))
+                    onClicked: app.mouse.button ? app.useButton("") : app.findButtons()
+                }
+            }
         }
         Setting {
-            visible: p.v.assistant_enabled
+            visible: p.v.assistant_enabled && !!app.mouse.button
             title: qsTr("New command for the assistant")
             note: qsTr("This key held together with the mouse button.")
             Segments { options: p.modifiers; value: p.v.assistant_new_key; onPicked: id => app.set("assistant_new_key", id) }
         }
         Setting {
-            visible: p.v.assistant_enabled
+            visible: p.v.assistant_enabled && !!app.mouse.button
             title: qsTr("Go on")
             Segments { options: p.modifiers; value: p.v.assistant_continue_key; onPicked: id => app.set("assistant_continue_key", id) }
         }

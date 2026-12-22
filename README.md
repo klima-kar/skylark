@@ -2,7 +2,7 @@
 
 # Skylark
 
-You speak, the computer types and does. Hold a shortcut or a mouse button, speak, let go: the text is typed at the
+You speak, the computer types and does. Hold a shortcut, speak, let go: the text is typed at the
 cursor, in any application, terminals included. A second shortcut is a command for the assistant, which opens pages,
 handles windows, clicks and answers aloud.
 
@@ -28,11 +28,10 @@ program's name; the command, the service and the folders are called `dyktafon`. 
 ## How it works
 
 ```
-shortcut ─ KDE (KGlobalAccel) ─────────────┐
-mouse button ─ Solaar ─ dyktafon press ────┴─ daemon (tray)
-                                              ├─ pw-record: the microphone
-                                              ├─ Whisper worker: GPU (container or CUDA) or CPU (venv)
-                                              └─ uinput: a virtual keyboard in your layout
+shortcut ─ KDE (KGlobalAccel) ─ daemon (tray)
+                                 ├─ pw-record: the microphone
+                                 ├─ Whisper worker: GPU (container or CUDA) or CPU (venv)
+                                 └─ uinput: a virtual keyboard in your layout
 ```
 
 - **Nothing is loaded by default.** The first press loads the model, ~3 s on the GPU and ~6 s on the CPU, while you speak.
@@ -45,8 +44,8 @@ mouse button ─ Solaar ─ dyktafon press ────┴─ daemon (tray)
 - **Phrase by phrase:** a pause of `phrase_pause_ms` (0.32 s) ends a phrase, which goes to Whisper and is typed at once. A
   phrase has at least ~1 s of speech and gets the earlier ones as context. Only on the GPU (`stream = "gpu"`): on the CPU one
   pass takes ~4 s, so there the text comes after you let go.
-- **Recordings:** the last 40 stay in `~/.local/state/dyktafon/clips/` for tuning (`keep_clips = 0` keeps none).
-  `history.jsonl` names the file of each.
+- **Recordings are not kept.** To tune the models on your own voice, `keep_clips = 40` leaves the last 40 in
+  `~/.local/state/dyktafon/clips/`; `history.jsonl` names the file of each.
 - **It frees the memory** after `idle_unload_minutes` (30) without dictation; 0 = never.
 - **Against made-up text:** voice detection skips recordings without speech, and a list of known phrases drops "Thanks for
   watching" and the like.
@@ -63,8 +62,8 @@ In Polish large-v3 is clearly more accurate than turbo.
 
 ## The voice assistant
 
-- **A new command** (`shortcut_new`, or **Ctrl** + the mouse button): a new conversation (turquoise icon, three notes).
-- **Continue** (`shortcut_continue`, or **Shift** + the mouse button): the last one (blue icon, two notes): "do X", and a
+- **A new command** (`shortcut_new`): a new conversation (turquoise icon, three notes).
+- **Continue** (`shortcut_continue`): the last one (blue icon, two notes): "do X", and a
   moment later "now the second step".
 
 The text is not typed then. It goes to a project in T3 Code (the folder `asystent/` of this repo, `assistant_project`):
@@ -79,8 +78,6 @@ The text is not typed then. It goes to a project in T3 Code (the folder `asysten
   `assistant_vocabulary`. The names from `[places]` are added by themselves.
 - **Other machines** have to be linked in T3 (`t3 environment link`).
 - **Without speaking:** `dyktafon ask "text"` (new) and `dyktafon ask -c "text"` (continue).
-- **Ctrl with the mouse button** is read from the keyboard (`/dev/input`), only at the moment you press and let go. Without the
-  right to read it, set separate shortcuts.
 
 ### Commands without a model
 
@@ -199,6 +196,7 @@ dyktafon settings                # the settings window
 dyktafon doctor                  # what is missing and how to fix it (--json; exit code 1 = something is broken)
 dyktafon get KEY | set KEY VALUE # one setting, at once
 dyktafon fetch voice|whisper [NAME]   # download a voice or a model (no name: the list)
+dyktafon mouse                   # optional: a Logitech button through Solaar
 dyktafon toggle | cancel         # start/stop, cancel
 dyktafon stop                    # stop the assistant: speech, clicking and its turn
 dyktafon load gpu|cpu / unload   # load / free the model
@@ -221,15 +219,23 @@ Step by step, for an agent: [INSTALL.md](INSTALL.md). In short:
 
 It can be run any number of times. A file in the place of a link is kept as `*.bak`.
 
-**A mouse button** (Logitech, through Solaar): the mouse's name from `solaar show`, optionally the button and the DPI. The rules
-are added to yours:
-
-```
-DYKTAFON_MOUSE="MX Vertical" DYKTAFON_MOUSE_KEY="DPI Switch" DYKTAFON_MOUSE_DPI=800 ./install.sh
-```
-
 **Graphics card:** on AMD `--gpu` builds a podman image with ROCm (`docker/whisper`, ~22 GB), on NVIDIA it adds the CUDA
 libraries to Whisper's environment. Nobody has tried the NVIDIA path on a real card yet.
+
+## Optional
+
+None of this is installed or set up unless you ask for it.
+
+- **A mouse button.** On any mouse: System Settings → Mouse lets a side button press one of the shortcuts.
+- **A Logitech mouse with [Solaar](https://github.com/pwr-Solaar/Solaar).** If you have Solaar, settings → Dictation can hand
+  one button over to Skylark (or `dyktafon mouse`, which lists the buttons, and `dyktafon mouse connect MOUSE BUTTON`). One
+  button is then enough for everything: alone it dictates, with **Ctrl** it starts a command and with **Shift** it continues
+  one (`assistant_new_key`, `assistant_continue_key`). Your own Solaar rules stay, the old file is kept as `rules.yaml.bak`,
+  and "Disconnect" gives the button back. It works while Solaar runs. Ctrl and Shift are read from the keyboard
+  (`/dev/input`), only when you press and let go.
+- **The assistant speaks after every command** (`speak_replies = "always"`), not only when you would miss something.
+- **Another search engine** for "search the web for…" (`search_engine`): DuckDuckGo, Bing, Startpage, Ecosia, Kagi or an address.
+- **yt-dlp**, if it is installed, lets the assistant find "the newest video of…" faster.
 
 ## Files
 
@@ -237,7 +243,7 @@ Everything written by hand is in this repo; outside are only links to it and thi
 
 | in the repo | what |
 |---|---|
-| `dyktafon/daemon.py`, `backend.py`, `gpu.py`, `worker.py`, `audio.py`, `shortcuts.py`, `keys.py`, `typer.py`, `layout.py` | the daemon: tray and sessions, Whisper on GPU/CPU, recording, shortcuts, typing in the current keyboard layout |
+| `dyktafon/daemon.py`, `backend.py`, `gpu.py`, `worker.py`, `audio.py`, `shortcuts.py`, `mouse.py`, `keys.py`, `typer.py`, `layout.py` | the daemon: tray and sessions, Whisper on GPU/CPU, recording, shortcuts, the optional Logitech button, typing in the current keyboard layout |
 | `quick.py`, `local.py`, `match.py`, `later.py`, `hud.py` | commands without a model, reminders, routines and watched threads, the pill |
 | `desk.py`, `hands.py`, `a11y.py`, `gate.py`, `kwin.py`, `windows.py`, `browser.py`, `overlay.py` | the assistant's eyes, pen and hands, and what needs a yes |
 | `mcp_server.py`, `hook.py`, `turns.py`, `t3.py` | the way between the assistant and the daemon |
@@ -260,5 +266,4 @@ Everything written by hand is in this repo; outside are only links to it and thi
 
 - The text is typed with the keys of the current keyboard layout. A character the layout doesn't have becomes the nearest one
   (`“”` → `"`, `…` → `...`, `ł` → `l`). New lines become spaces, so that a chat doesn't send the message.
-- The mouse button works only while Solaar runs (it starts with the session).
 - Windows, screenshots and the pointer's position work only in KDE (KWin).

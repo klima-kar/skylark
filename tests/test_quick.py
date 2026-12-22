@@ -37,7 +37,7 @@ CASES = {
     "Otwórz kalkulator na lewym ekranie": {"do": "open", "query": "kalkulator", "monitor": "left", "page": False},
     "Wejdź na YouTube": {"do": "open", "query": "YouTube", "monitor": None, "page": True},
     "Przełącz na Firefoxa": {"do": "show", "query": "Firefoxa", "monitor": None},
-    "Wygoogluj pogoda we Wrocławiu": {"do": "search", "where": "google", "query": "pogoda we Wrocławiu"},
+    "Wygoogluj pogoda we Wrocławiu": {"do": "search", "where": "web", "query": "pogoda we Wrocławiu"},
     # For the assistant: more than one step, a question, a wish.
     "Otwórz pocztę i sprawdź, czy coś przyszło": None, "Ile mam wolnego miejsca na dysku?": None,
     "Przewiń w dół i przeczytaj mi ostatni komentarz": None, "Zamknij wszystkie okna, które nic nie robią": None,

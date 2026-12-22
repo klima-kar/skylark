@@ -7,8 +7,8 @@
 ui_language = "auto"
 
 # Global shortcuts, held while you speak: dictation, a command that starts a new assistant thread, a
-# command that continues the last one. "" = none (a mouse button through Solaar works without them:
-# held with Ctrl or Shift it does the other two).
+# command that continues the last one. "" = none. A side button of a mouse can press them: System Settings →
+# Mouse.
 shortcut_dictate = "Meta+Alt+Space"
 shortcut_new = "Meta+Alt+N"
 shortcut_continue = "Meta+Alt+M"
@@ -48,8 +48,8 @@ gpu_lock = ""
 
 # A hint for style and spelling, in the language you speak. "" = ours for that language
 prompt = ""
-# Names and terms Whisper should spell your way (added to the prompt)
-vocabulary = ["Claude Code", "GitHub", "T3 Code"]
+# Names and terms Whisper should spell your way (added to the prompt), e.g. ["GitHub", "Kowalski"]
+vocabulary = []
 # The same two for commands to the assistant (Ctrl / Shift + button): short, without context, so words
 # Whisper keeps mishearing help the most here. Ours for the language ("open", "scroll down", ...) and the names in [places] are
 # added by themselves.
@@ -65,10 +65,10 @@ beam_size = 1
 stream = "gpu"
 phrase_pause_ms = 320
 
-# Keep the last recordings (WAV in ~/.local/state/dyktafon/clips) to tune models; 0 = none
-keep_clips = 40
+# Keep the last recordings of your voice (WAV in ~/.local/state/dyktafon/clips) to tune models; 0 = none
+keep_clips = 0
 
-# The assistant (its shortcut, or Ctrl + the mouse button): the dictation starts a thread in the T3 Code voice-assistant project instead of
+# The assistant: what you say with its shortcut starts a thread in the T3 Code voice-assistant project instead of
 # being typed. A notification gives assistant_confirm_seconds to cancel (0 = send at once).
 assistant_enabled = true
 # The assistant's project in T3 Code; by default asystent/ in the dyktafon repo
@@ -81,7 +81,8 @@ assistant_provider = "claudeAgent"
 assistant_model = "claude-sonnet-5-6"
 assistant_options = ["effort=low"]
 assistant_confirm_seconds = 0
-# Modifiers held with the mouse button: "ctrl", "shift" or "alt". New thread / continue the last one.
+# Only with a Logitech button connected through Solaar (`dyktafon mouse`), which dictates without them: the keys held
+# with it for a new thread and to continue the last one, "ctrl", "shift" or "alt".
 assistant_new_key = "ctrl"
 assistant_continue_key = "shift"
 
@@ -106,13 +107,19 @@ browser = "auto"
 # Let the assistant look pages up by name in the bookmarks and history of the installed browsers.
 # Only the few matches for its question reach the model. false = only [places] below.
 browser_history = true
+# "search the web for…": "google", "duckduckgo", "bing", "startpage", "ecosia", "kagi", or the address of another one, to
+# which the words are added ("https://search.example/?q=")
+search_engine = "google"
 
-# The assistant may speak (Piper, local CPU); it decides when it is worth it. Speed 1 = normal, 2 = twice as fast.
+# The assistant may speak (Piper, local CPU). Speed 1 = normal, 2 = twice as fast.
 tts_enabled = true
+# "needed" = it speaks when you would miss something otherwise (an answer, a failure, a question); "always" = after
+# every command that went to it
+speak_replies = "needed"
 # The voice: a name from `dyktafon fetch voice` or the path of a Piper .onnx file. "" = the voice of the
 # language you speak
 tts_voice = ""
-tts_speed = 2.0
+tts_speed = 1.0
 # Loudness of spoken replies, 0.1–1 (a perceptual scale; 0.6 is moderate)
 tts_volume = 0.6
 

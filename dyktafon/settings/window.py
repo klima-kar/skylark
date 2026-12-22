@@ -17,7 +17,7 @@ from PyQt6.QtGui import QFontDatabase, QGuiApplication, QIcon, QKeySequence
 from PyQt6.QtQml import QJSValue, QQmlApplicationEngine
 from PyQt6.QtQuickControls2 import QQuickStyle
 
-from .. import audio, brand, browser, config, doctor, fetch, gpu, i18n, icons, t3
+from .. import audio, brand, browser, config, doctor, fetch, gpu, i18n, icons, mouse, t3
 from ..__main__ import send
 from ..i18n import into
 
@@ -65,6 +65,7 @@ class Window(QObject):
         self._translator: QTranslator | None = None
         self._translate()
         self._mics: list[tuple[str, str]] = []
+        self._buttons: list[tuple[str, str]] = []
         self._status: dict = {}
         self._checks: list[dict] = []
         self._checking = False
@@ -182,6 +183,20 @@ class Window(QObject):
         if self._mics and self.cfg.microphone not in [m["id"] for m in found]:
             found.append({"id": self.cfg.microphone, "label": tr("Unplugged: the default is used")})
         return found
+
+    @pyqtProperty("QVariantMap", notify=listsChanged)
+    def mouse(self) -> dict:
+        """The Logitech button through Solaar: nothing of it shows without Solaar."""
+        now = mouse.button()
+        return {"solaar": bool(now) or mouse.installed(), "button": now,
+                "found": [{"id": f"{d}\n{k}", "label": f"{k} · {d}"} for d, k in self._buttons]}
+
+    @pyqtProperty("QVariantList", constant=True)
+    def searchEngines(self) -> list:  # noqa: N802
+        names = {"duckduckgo": "DuckDuckGo"}
+        found = [{"id": k, "label": names.get(k, k.capitalize())} for k in config.SEARCH]
+        own = self.cfg.search_engine
+        return found if own in config.SEARCH else [*found, {"id": own, "label": own.split("/")[2] if own.count("/") > 1 else own}]
 
     @pyqtProperty("QVariantMap", notify=valuesChanged)
     def style(self) -> dict:
@@ -527,10 +542,44 @@ class Window(QObject):
             self._later.emit(lambda: (self._set_busy("service", None), self.check()))
         threading.Thread(target=job, daemon=True).start()
 
+    def _on_mouse(self, job) -> None:
+        """Solaar takes seconds: it asks every device."""
+        if "mouse" in self._busy:
+            return
+        self._set_busy("mouse", tr("One moment…"))
+
+        def run() -> None:
+            try:
+                job()
+            except (OSError, ValueError, subprocess.SubprocessError) as ex:
+                self.said.emit(tr("Solaar: {error}", error=ex), True)
+            self._later.emit(lambda: (self._set_busy("mouse", None), self.listsChanged.emit()))
+        threading.Thread(target=run, daemon=True).start()
+
+    @pyqtSlot()
+    def findButtons(self) -> None:  # noqa: N802
+        def job() -> None:
+            self._buttons = mouse.buttons()
+            if not self._buttons:
+                self.said.emit(tr("Solaar sees no mouse with a button to hand over."), True)
+        self._on_mouse(job)
+
+    @pyqtSlot(str)
+    def useButton(self, which: str) -> None:  # noqa: N802
+        """A mouse and its button, as in ``mouse``; "" gives the button back."""
+        self._on_mouse(lambda: mouse.connect(*which.split("\n")) if which else mouse.disconnect())
+
     @pyqtSlot(str)
     def copy(self, text: str) -> None:
         QGuiApplication.clipboard().setText(text)
         self.said.emit(tr("Copied."), False)
+
+    @pyqtSlot()
+    def openMouseSettings(self) -> None:  # noqa: N802
+        try:
+            subprocess.Popen(["systemsettings", "kcm_mouse"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as ex:
+            self.said.emit(str(ex), True)
 
     @pyqtSlot(str)
     def open(self, what: str) -> None:

@@ -25,9 +25,8 @@ Put the repo somewhere permanent before you start: everything is linked to it. A
 
 ## 1. Ask the user (all at once)
 
-1. **How do they want to start speaking?** Keyboard shortcuts held while speaking (default:
-   Meta+Alt+Space dictates, Meta+Alt+N gives the assistant a new command, Meta+Alt+M continues), or a
-   button on a Logitech mouse?
+1. **Which shortcuts?** They are held while speaking. Default: Meta+Alt+Space dictates, Meta+Alt+N gives the
+   assistant a new command, Meta+Alt+M continues. (A mouse button is an optional extra: section 6.)
 2. **Which language do they speak**, if not the system's? The assistant answers in it, and there are voices for
    English, Polish, German, Ukrainian, Czech, Spanish and French. The instant commands that need no model
    ("scroll down") exist in English and Polish; in another language the assistant does them, a few seconds slower.
@@ -35,9 +34,14 @@ Put the repo somewhere permanent before you start: everything is linked to it. A
    3–6 GB of VRAM while in use.) Check yourself: `/dev/kfd` exists (AMD), `nvidia-smi` runs (NVIDIA).
 4. **Do they want the assistant?** With which provider and model? Default: Claude, Sonnet 5.6, low effort.
 
-Tell them two things before you go on: the assistant can see the screen and click (screenshots go to the
-model they chose; one switch turns that off), and the last 40 recordings stay on this computer
-(`keep_clips = 0` turns that off).
+Tell them before you go on, and let them switch off what they don't want:
+
+- the assistant can **see the screen and click**; screenshots go to the model they chose (`desk_enabled`);
+- it finds their pages in the **bookmarks and history** of their browsers; the few best matches reach the model
+  (`browser_history`);
+- what the installer changes: Fedora packages (it lists them), a rule that lets their account type through
+  `/dev/uinput`, a service that starts with the session, a project in T3 Code and, for Claude, the desktop tools'
+  registration. `./install.sh --uninstall` takes it back.
 
 ## 2. Install
 
@@ -69,11 +73,6 @@ Then:
 ./install.sh             # Whisper on the CPU, voice, models (1.6 GB), T3 project, service
 ./install.sh --gpu       # instead of the line above, when they have a card and want it (run it in the background)
 ```
-
-With a Logitech mouse: `sudo dnf install solaar`, find the mouse's name with `solaar show`, then put
-`DYKTAFON_MOUSE="<name>"` in front of `./install.sh`. The button is "DPI Switch"; another one:
-`DYKTAFON_MOUSE_KEY="<name as in solaar show>"`. Rules are added to the user's Solaar rules, a copy of
-the old file stays beside it. Then clear the shortcuts they don't want (`dyktafon set shortcut_dictate ""`).
 
 ## 3. Provider and model
 
@@ -127,6 +126,20 @@ dyktafon ask "tell me how many windows are open"   # goes through T3 Code (ask i
 
 Last, ask the user to hold the shortcut in a text field and say a sentence, and to restart Firefox or
 Chrome once (buttons can then be clicked by name). Show them the tray icon and `dyktafon settings`.
+
+## 6. Optional extras
+
+Only what the user asks for; none is needed. Mention them in one sentence and leave it there.
+
+- **A mouse button, any mouse:** System Settings → Mouse: a side button that presses one of the shortcuts.
+- **A Logitech mouse through Solaar:** one button for dictation, and with Ctrl or Shift for the assistant. Only when they
+  have such a mouse. Solaar not installed: ask before you install it (`sudo dnf install solaar`), it takes over the mouse's
+  settings. `dyktafon mouse` lists the buttons, `dyktafon mouse connect '<mouse>' '<button>'` hands one over: it stops doing
+  what it did, so let them choose. `dyktafon mouse disconnect` gives it back.
+- **Speaking after every command:** `dyktafon set speak_replies always`.
+- **Another search engine:** `dyktafon set search_engine duckduckgo` (names in `config.example.toml`).
+- **yt-dlp:** the assistant finds the newest video of a channel faster. `sudo dnf install yt-dlp`.
+- **Recordings for tuning:** `dyktafon set keep_clips 40`. None are kept otherwise.
 
 ## When it doesn't work
 

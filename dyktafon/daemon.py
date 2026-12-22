@@ -948,7 +948,7 @@ class Daemon:
             return False
         if turn.spoke:
             return self.hud.shown == turn.spoke
-        if wants_answer(turn.said):  # it wrote the answer and forgot to say it
+        if self.cfg.speak_replies == "always" or wants_answer(turn.said):  # it wrote the answer and did not say it
             self._say_now(first_paragraph(reply))
         return self._show_reply(reply, ses.text)
 
