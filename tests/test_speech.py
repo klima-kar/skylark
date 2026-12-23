@@ -10,7 +10,17 @@ import numpy as np
 
 from skylark import paths
 from skylark.config import Config
-from skylark.speech import backend, container, gpu, launch, placement, recorder, sounds, whisper_worker
+from skylark.speech import (
+    backend,
+    container,
+    games,
+    gpu,
+    launch,
+    placement,
+    recorder,
+    sounds,
+    whisper_worker,
+)
 from skylark.speech.launch import Device, Launch
 from skylark.speech.phrases import PhraseDetector
 from skylark.speech.worker import Worker, WorkerError
@@ -197,6 +207,33 @@ class Graphics(InTemporaryFolder):
         self.assertIn("8.0 of 16 GB", gpu.obstacle(7.5, 1, Path(), {os.getpid()}))
 
 
+class Games(InTemporaryFolder):
+    def setUp(self) -> None:
+        super().setUp()
+        self.replace(games, "_PROCESSES", self.folder)
+
+    def process(self, pid: int, name: str, *arguments: str) -> None:
+        folder = self.folder / str(pid)
+        folder.mkdir()
+        (folder / "comm").write_text(f"{name}\n")
+        (folder / "cmdline").write_bytes(b"".join(argument.encode() + b"\0" for argument in arguments))
+
+    def test_steam_alone_is_not_a_game(self) -> None:
+        self.process(10, "steam", "/steam/steamrt64/steam", "-silent")
+        self.process(11, "reaper", "/opt/REAPER/reaper", "song.rpp")
+        self.process(12, "python3", "python3", "SteamLaunch")
+        (self.folder / "13").mkdir()
+        self.assertFalse(games.steam_runs_a_game())
+
+    def test_a_game_from_the_library_or_added_by_hand(self) -> None:
+        self.process(20, "reaper", "/steam/steamrt64/reaper", "SteamLaunch", "AppId=7", "--", "/games/a")
+        self.assertTrue(games.steam_runs_a_game())
+
+    def test_an_unreadable_process_list_is_no_game(self) -> None:
+        self.replace(games, "_PROCESSES", self.folder / "missing")
+        self.assertFalse(games.steam_runs_a_game())
+
+
 class Placement(InTemporaryFolder):
     def setUp(self) -> None:
         super().setUp()
@@ -205,7 +242,8 @@ class Placement(InTemporaryFolder):
         self.replace(gpu, "image_exists", lambda _image: True)
         self.replace(gpu, "rocm_pids", set)
         self.replace(gpu, "vram_gb", lambda: gpu.Memory(self.used, 16))
-        self.used = 1
+        self.replace(games, "steam_runs_a_game", lambda: self.playing)
+        self.used, self.playing = 1, False
 
     def refusal(self) -> str:
         with self.assertRaises(placement.GpuUnavailableError) as refused:
@@ -238,6 +276,15 @@ class Placement(InTemporaryFolder):
         self.assertIn("little VRAM", placement.reason_to_leave_gpu(self.config, set(), loaded=False))
         self.config.mode = "gpu"
         self.assertIsNone(placement.reason_to_leave_gpu(self.config, set(), loaded=True))
+
+    def test_a_game_gets_the_gpu_however_much_vram_is_free(self) -> None:
+        self.playing = True
+        self.assertIn("a game", placement.reason_to_leave_gpu(self.config, set(), loaded=True))
+        self.assertIn("a game", placement.reason_to_leave_gpu(self.config, set(), loaded=False))
+        self.assertIn("a game", self.refusal())
+        self.config.mode = "gpu"
+        self.assertIsNone(placement.reason_to_leave_gpu(self.config, set(), loaded=True))
+        self.assertEqual(placement.model_for_gpu(self.config, set()), "large-v3")
 
 
 class Launching(InTemporaryFolder):
