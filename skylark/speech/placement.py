@@ -2,7 +2,7 @@ from pathlib import Path
 
 from skylark.config import Config
 from skylark.i18n import tr
-from skylark.speech import gpu
+from skylark.speech import games, gpu
 from skylark.speech.models import MODELS
 
 _UNKNOWN_MODEL_VRAM_GB = 5.4
@@ -32,6 +32,8 @@ def model_for_gpu(config: Config, own_pids: set[int]) -> str:
 def reason_to_leave_gpu(config: Config, own_pids: set[int], loaded: bool) -> str | None:
     if config.mode == "gpu":
         return None
+    if games.steam_runs_a_game():
+        return tr("left the GPU to a game")
     others = gpu.rocm_pids() - own_pids
     if loaded and others:
         return tr("left the GPU to: {names}", names=gpu.process_names(others))
@@ -59,6 +61,8 @@ def _obstacle(config: Config, name: str, own_pids: set[int]) -> str | None:
         return tr("the model {name} is not in {folder}", name=name, folder=config.models_dir)
     if config.mode == "gpu":
         return None
+    if games.steam_runs_a_game():
+        return tr("a game is running")
     needed = MODELS[name].vram_gb if name in MODELS else _UNKNOWN_MODEL_VRAM_GB
     return gpu.obstacle(needed, config.gpu_reserve_gb, _lock(config), own_pids)
 

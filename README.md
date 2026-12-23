@@ -87,7 +87,7 @@ The default assistant provider is Claude Code (using the `claude` CLI to registe
 | `large-v3` | 3.1 GB | 5.4 GB | GPU default |
 | `large-v2` | 3.1 GB | 5.4 GB | Optional |
 
-In `auto` mode, Skylark leaves 1.5 GB of VRAM free and yields the card to games or other GPU jobs, falling back to a smaller model or the CPU.
+In `auto` mode, Skylark leaves 1.5 GB of VRAM free and yields the card to games or other GPU jobs, falling back to a smaller model or the CPU. A game started through Steam gets the card at once; any other game gets it when the VRAM runs out.
 
 ## Install
 
