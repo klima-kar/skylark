@@ -1,4 +1,5 @@
 import logging
+import math
 import shutil
 import threading
 import time
@@ -45,7 +46,7 @@ class Backend:
         self._notify = notify
         self._workers: dict[Device, Worker] = {}
         self._note: str = tr("model not loaded")
-        self._last_used = 0.0
+        self._last_used = -math.inf
         self._transcribing = 0
         self._wanted = False
         self._next_return = 0.0
