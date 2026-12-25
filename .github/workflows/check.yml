@@ -1,0 +1,25 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: pipx run ruff==0.17.8 format --check .
+      - run: pipx run ruff==0.17.8 check .
+  tests:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - run: dnf install -y git python3
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: dnf install -y $(python3 -c "from skylark.setup.packages import FEDORA; print(*FEDORA)")
+      - run: python3 -m unittest discover tests

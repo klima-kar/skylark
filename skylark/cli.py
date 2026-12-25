@@ -12,6 +12,8 @@ from skylark.client import Message, send
 SERVICE = "skylark.service"
 START_ATTEMPTS = 50
 START_PAUSE_SECONDS = 0.1
+BUSY_PAUSE_SECONDS = 0.5
+SIGNS_OF_WORK = ("recording", "stage", "pending", "speaking", "assistant_working")
 
 Arguments = argparse.Namespace
 
@@ -61,6 +63,7 @@ def _parser() -> argparse.ArgumentParser:
     command("unload", _tell, "unload the Whisper model")
     command("pause", _tell, "pause or resume")
     command("reload", _tell, "read the settings again")
+    command("restart", _restart, "restart the daemon as soon as it neither records nor works")
     command("quit", _tell, "stop the daemon")
 
     command("settings", _settings, "open the settings window").add_argument("page", nargs="?", default="")
@@ -111,6 +114,16 @@ def _start_recording(arguments: Arguments) -> None:
         if send(message) is not None:
             return
     raise _not_running()
+
+
+def _restart(_arguments: Arguments) -> int:
+    while _is_busy(send({"cmd": "status"}) or {}):
+        time.sleep(BUSY_PAUSE_SECONDS)
+    return subprocess.run(["systemctl", "--user", "restart", SERVICE], check=False).returncode
+
+
+def _is_busy(status: Message) -> bool:
+    return any(status.get(sign) for sign in SIGNS_OF_WORK)
 
 
 def _load(arguments: Arguments) -> None:

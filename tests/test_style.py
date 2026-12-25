@@ -44,6 +44,7 @@ class NoComments(unittest.TestCase):
     def test_everything_else(self):
         others = [
             *sources(".toml", ".rules", ".service", ".desktop"),
+            *(ROOT / ".github").rglob("*.yml"),
             ROOT / "docker/whisper/Dockerfile",
         ]
         for path in others:

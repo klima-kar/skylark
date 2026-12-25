@@ -19,6 +19,25 @@ POLISH_WORD = re.compile(rf"{POLISH_LETTER}\w|\w{POLISH_LETTER}")
 HOLE = re.compile(r"\{[^}]*\}|%\d|<[^>]+>")
 WORD = re.compile(r"[A-Za-z]{2}")
 QML_STRING = re.compile(r'(qsTr\(\s*)?("(?:[^"\\\n]|\\.)*")')
+QML_TEXT = re.compile(
+    r"^\s*(?:Accessible\.\w+|text|title|subtitle|note|description|placeholder(?:Text)?)\s*:(.*)$",
+    re.MULTILINE,
+)
+QML_NOT_SHOWN = re.compile(r'(?:(?:qsTr|\.arg)\(\s*|[=!]==?\s*)"(?:[^"\\\n]|\\.)*"')
+PHRASE = re.compile(r"[A-Za-z][a-z]{2}")
+SHOWING_CALLS = {
+    "addAction",
+    "addMenu",
+    "heading",
+    "say",
+    "setToolTip",
+    "show_error",
+    "show_message",
+    "urgent",
+    "warn",
+}
+SHOWING_RECEIVERS = {"hud", "_hud", "notice", "notifications", "failed"}
+SHOWING_KEYWORDS = {"problem"}
 TRANSLATING_CALLS = {"tr", "i18n.tr", "tr_in", "i18n.tr_in"}
 
 
@@ -42,11 +61,43 @@ class SourceFile:
             return {json.loads(string) for _, string in QML_STRING.findall(self.text)}
         return set(_strings(ast.parse(self.text)))
 
+    @cached_property
+    def untranslated(self) -> list[str]:
+        if not self.is_qml:
+            return [*_shown_as_it_is(ast.parse(self.text))]
+        shown = QML_NOT_SHOWN.sub("", "\n".join(QML_TEXT.findall(self.text)))
+        return [string for _, string in QML_STRING.findall(shown) if PHRASE.search(string)]
+
 
 def _strings(tree: ast.AST) -> Iterator[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             yield node.value
+
+
+def _shown_as_it_is(tree: ast.AST) -> Iterator[str]:
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        name, receiver = _called(call)
+        shows = name in SHOWING_CALLS or receiver in SHOWING_RECEIVERS
+        keywords = (each.value for each in call.keywords if each.arg in SHOWING_KEYWORDS)
+        for argument in [*(call.args if shows else []), *keywords]:
+            yield from _words_outside_calls(argument)
+
+
+def _called(call: ast.Call) -> tuple[str, str]:
+    path = ast.unparse(call.func).split(".")
+    return path[-1], path[-2] if len(path) > 1 else ""
+
+
+def _words_outside_calls(node: ast.AST) -> Iterator[str]:
+    if isinstance(node, ast.Call | ast.Subscript | ast.Compare):
+        return
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and PHRASE.search(node.value):
+        yield node.value
+    for child in ast.iter_child_nodes(node):
+        yield from _words_outside_calls(child)
 
 
 def needs_translation(text: str) -> bool:
@@ -85,6 +136,11 @@ class Messages(unittest.TestCase):
             for source, translation in messages.items():
                 with self.subTest(source):
                     self.assertEqual(sorted(HOLE.findall(source)), sorted(HOLE.findall(translation)))
+
+    def test_every_text_shown_is_translated(self) -> None:
+        for source in self.sources:
+            with self.subTest(source.name):
+                self.assertEqual(source.untranslated, [])
 
     def test_no_polish_in_the_code(self) -> None:
         for source in self.sources:
