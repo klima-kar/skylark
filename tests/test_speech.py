@@ -1,6 +1,7 @@
 import os
 import sys
 import threading
+import time
 import unittest
 import wave
 from pathlib import Path
@@ -419,6 +420,16 @@ class Backends(InTemporaryFolder):
         self.assertTrue(wait_until(lambda: self.backend.status().active == "gpu"))
         self.backend.unload_all()
         self.assertFalse(wait_until(lambda: self.backend.status().gpu != "off", seconds=0.3))
+
+    def test_right_after_the_computer_starts_nobody_is_told_of_a_model_they_did_not_use(self) -> None:
+        started = time.monotonic()
+        self.replace(backend, "_RETURN_INTERVAL_SECONDS", 0.05)
+        self.replace(backend, "time", mock.Mock(monotonic=lambda: time.monotonic() - started + 60))
+        self.backend.keep_ready()
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+        self.leave = self.gpu_refusal = "a game"
+        self.assertTrue(wait_until(lambda: self.backend.status().active == "cpu"))
+        self.assertEqual(self.notices, [])
 
     def test_unloads_when_idle(self) -> None:
         self.config.idle_unload_minutes = 0.002

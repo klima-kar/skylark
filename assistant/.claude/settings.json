@@ -3,7 +3,8 @@
   "disableBundledSkills": true,
   "env": {
     "ENABLE_TOOL_SEARCH": "false",
-    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "opus"
   },
   "permissions": {
     "allow": [
@@ -74,6 +75,17 @@
       "mcp__t3-code__unwatch_pull_request",
       "mcp__t3-code__watch_pull_request",
       "mcp__t3-code__write_pull_request_guides",
+      "Bash(busctl *)",
+      "Bash(dbus-send *)",
+      "Bash(gdbus *)",
+      "Bash(kdotool *)",
+      "Bash(qdbus *)",
+      "Bash(qdbus-qt5 *)",
+      "Bash(qdbus-qt6 *)",
+      "Bash(qdbus6 *)",
+      "Bash(wmctrl *)",
+      "Bash(xdotool *)",
+      "Bash(ydotool *)",
       "AskUserQuestion",
       "CronCreate",
       "CronDelete",

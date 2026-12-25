@@ -107,7 +107,7 @@ def _tools(provider: str, has_hooks: bool) -> Iterator[Check]:
         title,
         given_by_t3,
         problem=tr("{provider} takes them from T3 Code, and they are not there.", provider=provider),
-        fix=tr("INSTALL.md, step 3 (a provider other than Claude)"),
+        fix=tr("INSTALL.md, step “Provider”"),
         otherwise="warn",
     )
     yield Check(

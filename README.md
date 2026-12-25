@@ -132,12 +132,12 @@ Modifier keys with the Solaar button and double-`Esc` stopping require read acce
 ## Development
 
 ```sh
-python3 -m unittest discover -s tests
+python3 -m unittest discover -s tests -t .
 uvx ruff check && uvx ruff format --check
-systemctl --user restart skylark
+skylark restart   # waits until it neither records nor works
 ```
 
-See [AGENTS.md](AGENTS.md) for the repository layout and coding conventions.
+GitHub runs the same checks on every pull request. See [AGENTS.md](AGENTS.md) for how a change gets merged.
 
 ## License
 

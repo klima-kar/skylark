@@ -63,7 +63,7 @@
  "The assistant's tools (MCP)": "Narzędzia asystenta (MCP)",
  "Without them the assistant cannot speak or see the screen.": "Bez nich asystent nie mówi i nie widzi ekranu.",
  "{provider} takes them from T3 Code, and they are not there.": "{provider} bierze je z T3 Code, a nie widzę ich tam.",
- "INSTALL.md, step 3 (a provider other than Claude)": "INSTALL.md, krok 3 (inny dostawca niż Claude)",
+ "INSTALL.md, step “Provider”": "INSTALL.md, krok „Provider”",
  "Stopping halfway": "Przerywanie w pół kroku",
  "The service is running": "Usługa działa",
  "Shortcut: {name}": "Skrót: {name}",

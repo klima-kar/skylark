@@ -1,4 +1,3 @@
 __pycache__/
 *.pyc
-/assistant/CLAUDE.local.md
-/assistant/MEMORY.local.md
+/assistant/*.local.md

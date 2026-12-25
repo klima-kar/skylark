@@ -266,6 +266,7 @@ class DesktopTools(WithDaemon):
             ("find_page", {"query": "a", "limit": True}, "'limit' must be a number"),
             ("window", {"window": "a", "monitor": "ceiling"}, "'monitor' must be one of left, right"),
             ("remind", {"text": "a"}, "give either 'seconds' or 'at'"),
+            ("remind", {"text": "a", "seconds": 60, "cancel_all": True}, "goes alone"),
             ("routine", {"op": "run"}, "'name' is required"),
             ("press_keys", {"combo": "ctrl+"}, "invalid key combination"),
             ("pointer", {"action": "click", "monitor": "left", "x": 1, "y": 1, "amount": 2}, "only for"),

@@ -82,7 +82,8 @@ def act(steps: list[Arguments], **look: Any) -> Content:
 @tool(
     "Click by name",
     "Click a button, link, tab, menu item or field BY ITS NAME: no screenshot, no coordinates, faster and "
-    "surer than pointer. Several with that name: you get the list, then give a fuller name or nth. If the "
+    "surer than pointer. Several with that name: you get the list, then give a fuller name or nth. None: "
+    "the error lists the closest names; offer them to the user, do not search other windows. If the "
     "window does not describe its controls, it says so: then screen_look and pointer.",
     Effect.MAY_BE_FINAL,
     **_TARGET,

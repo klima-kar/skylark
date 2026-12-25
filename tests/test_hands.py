@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from skylark import languages
 from skylark.config import Config
-from skylark.desktop import confirmation, safety, windows
+from skylark.desktop import confirmation, safety, targets, windows
 from skylark.desktop.confirmation import Confirmation, yes_or_no
 from skylark.desktop.errors import DeskError, Refused
 from skylark.desktop.hands import Hands
@@ -236,6 +236,12 @@ class HandsAtWork(InTemporaryFolder):
         self.assertEqual(self.hands.click_on("edit", nth=2)["x"], 300)
         self.assertRaises(Refused, self.hands.click_on, "edit", nth=3)
         self.assertRaises(Refused, self.hands.click_on, "edit", nth=4)
+
+    def test_a_name_that_is_not_there_brings_the_closest_first(self):
+        others = [control(f"Tab {number}") for number in range(40)]
+        refusal = targets.not_found("Export", "Kate", [*others, control("Extract…"), control("Expert mode")])
+        listed = str(refusal).split("Among others it has: ")[1].split(", ")
+        self.assertEqual({*listed[:2]}, {"“Extract…”", "“Expert mode”"})
 
     def test_a_number_chooses_from_the_list_of_poor_matches(self):
         self.controls = [
