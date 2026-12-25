@@ -2,7 +2,7 @@ from skylark.desktop.accessibility import Control
 from skylark.desktop.errors import Refused
 from skylark.desktop.geometry import center, contains
 from skylark.i18n import tr
-from skylark.matching import score, words
+from skylark.matching import resemblance, score, words
 
 POOR_MATCH = 0.6
 GOOD_ENOUGH = 0.55
@@ -11,6 +11,7 @@ EQUALLY_GOOD = 0.05
 FIELD_KINDS = ("field", "edit", "input")
 ROWS = ("list item", "tree item", "table cell")
 LINE_HEIGHT = 24
+MOST_LISTED_NAMES = 25
 
 Rated = list[tuple[float, Control]]
 
@@ -69,7 +70,9 @@ def without_repeats(controls: list[Control]) -> list[Control]:
 
 
 def not_found(name: str, title: str, controls: list[Control]) -> Refused:
-    some = ", ".join(f"“{control['name'][:40]}”" for control in controls[:25] if control["name"])
+    named = [control["name"] for control in controls if control["name"]]
+    closest = sorted(named, key=lambda other: resemblance(name, other), reverse=True)
+    some = ", ".join(f"“{other[:40]}”" for other in closest[:MOST_LISTED_NAMES])
     text = tr(
         "{window} has no “{name}”. Among others it has: {names}",
         window=title[:60],

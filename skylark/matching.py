@@ -37,6 +37,10 @@ def score(query: str, text: str | Text, fuzzy: bool = True) -> float:
     return sum(_word_score(word, text, fuzzy) for word in said) / len(said)
 
 
+def resemblance(query: str, text: str) -> tuple[float, float]:
+    return score(query, text), SequenceMatcher(None, fold(query), fold(text)).ratio()
+
+
 def same_name(said: str, name: str) -> bool:
     said_words = [_phonetic(word) for word in fold(re.sub(r"[^\w ]", " ", said)).split()]
     name_words = [_phonetic(word) for word in words(name)]

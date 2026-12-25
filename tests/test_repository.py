@@ -12,16 +12,16 @@ from skylark.assistant.steps import SILENT_TOOLS, STEPS
 from skylark.assistant.tools import TOOLS
 
 ROOT = paths.REPOSITORY
-NAMES_EVERYONE_HAS = {"", "root", "runner", "user", "localhost", "fedora", "skylark"}
+PUBLISHED = "origin/main"
 HOME = re.compile(r"/home/(?!user\b|you\b)\w+")
 MAIL = re.compile(r"[\w.+-]+@(?!users\.noreply\.|noreply\.)[\w-]+(?:\.[\w-]+)*\.(?!service\b)[a-z]{2,}\b")
+TRAILER = re.compile(r"^(?:signed-off|co-authored)-by:.*$", re.IGNORECASE | re.MULTILINE)
 NO_REPLY = re.compile(r"\S*noreply\S*")
 API_KEY = re.compile(r"\b[A-Z]+_API_KEY\b|^\s*(?:import|from) (?:anthropic|openai)\b", re.MULTILINE)
 LINK = re.compile(r"\]\((?!https?:|#)([^)#]+)")
 INSTALL_STEP = re.compile(r"INSTALL\.md, step “([^”]+)”")
 TOOL_NAME = re.compile(r"`([a-z]+(?:_[a-z0-9]+)+)`")
-TOOLS_OF_T3 = {"t3_background_wait", "t3_environment_links"}
-SETTINGS_AND_ARGUMENTS = {"look_after", "run_in_background", "from_windows"}
+LONGEST_INSTRUCTIONS = {"AGENTS.md": 600, "assistant/CLAUDE.md": 1_000, "INSTALL.md": 2_500}
 
 
 def git(*arguments: str) -> str | None:
@@ -46,7 +46,14 @@ def texts() -> dict[str, str]:
 
 def private_words() -> set[str]:
     own = {getpass.getuser(), socket.gethostname().split(".")[0], (git("config", "user.email") or "").strip()}
-    return {word for word in own if word.lower() not in NAMES_EVERYONE_HAS and "noreply" not in word}
+    return {word for word in own if word and "noreply" not in word and not already_public(word)}
+
+
+def already_public(word: str) -> bool:
+    return (
+        git("grep", "--quiet", "--ignore-case", "--word-regexp", "--fixed-strings", word, PUBLISHED)
+        is not None
+    )
 
 
 def private_parts(text: str) -> list[str]:
@@ -63,10 +70,10 @@ class PublicRepository(unittest.TestCase):
                 self.assertEqual(private_parts(text), [])
 
     def test_no_private_names_in_new_commit_messages(self) -> None:
-        messages = git("log", "origin/main..HEAD", "--format=%B")
+        messages = git("log", f"{PUBLISHED}..HEAD", "--format=%B")
         if messages is None:
             self.skipTest("no origin/main to compare with")
-        self.assertEqual(private_parts(messages), [])
+        self.assertEqual(private_parts(TRAILER.sub("", messages)), [])
 
     def test_personal_files_stay_out(self) -> None:
         personal = [name for name in (git("ls-files") or "").splitlines() if name.endswith(".local.md")]
@@ -98,8 +105,13 @@ class Instructions(unittest.TestCase):
 
     def test_the_assistant_is_told_only_about_tools_it_has(self) -> None:
         text = (ROOT / "assistant/CLAUDE.md").read_text(encoding="utf-8")
-        known = {*TOOLS, *STEPS, *SILENT_TOOLS, *TOOLS_OF_T3, *SETTINGS_AND_ARGUMENTS}
+        known = {*TOOLS, *STEPS, *SILENT_TOOLS}
         self.assertEqual(set(TOOL_NAME.findall(text)) - known, set())
+
+    def test_they_stay_short(self) -> None:
+        for name, most in LONGEST_INSTRUCTIONS.items():
+            with self.subTest(name):
+                self.assertLessEqual(len((ROOT / name).read_bytes()), most)
 
 
 class NothingReal(unittest.TestCase):

@@ -87,6 +87,7 @@ class Menu(QMenu):
 
     def _add_history(self) -> None:
         recent = self.addMenu(tr("Recent dictations"))
+        recent.setToolTipsVisible(True)
         entries = self._history.entries[-SHOWN_DICTATIONS:]
         if not entries:
             recent.addAction(tr("(empty)")).setEnabled(False)

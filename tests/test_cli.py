@@ -4,6 +4,8 @@ from unittest import mock
 
 from skylark import cli
 
+QUIET = cli.IDLE_READINGS_TO_BELIEVE
+RESTART = "systemctl --user restart skylark.service"
 IDLE = {"recording": False, "stage": "", "pending": 0, "speaking": False, "assistant_working": False}
 
 
@@ -27,11 +29,17 @@ class Restart(unittest.TestCase):
         going_on = {"recording": True, "stage": "typing", "pending": 1, "speaking": True}
         for sign, value in {**going_on, "assistant_working": True}.items():
             with self.subTest(sign):
-                events = self.restart(IDLE | {sign: value}, IDLE)
-                self.assertEqual(events, ["waits", "systemctl --user restart skylark.service"])
+                busy = [IDLE | {sign: value}]
+                events = self.restart(*busy, *[IDLE] * QUIET)
+                self.assertEqual(events, ["waits"] * (len(busy) + QUIET) + [RESTART])
 
     def test_starts_a_daemon_that_does_not_answer(self) -> None:
-        self.assertEqual(self.restart(None), ["systemctl --user restart skylark.service"])
+        self.assertEqual(self.restart(*[None] * QUIET), ["waits"] * QUIET + [RESTART])
+
+    def test_a_moment_between_two_kinds_of_work_is_not_the_end(self) -> None:
+        recording, typing = IDLE | {"recording": True}, IDLE | {"stage": "typing"}
+        going_on = [recording, IDLE, IDLE, typing]
+        self.assertEqual(self.restart(*going_on, *[IDLE] * QUIET), ["waits"] * (4 + QUIET) + [RESTART])
 
 
 if __name__ == "__main__":

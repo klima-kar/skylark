@@ -357,6 +357,18 @@ class ChangingSettings(RunningDaemon):
         self.assertFalse(config.load()[0].screen_share)
         self.assertIn("switched the screen view off", self.ask(cmd="screen")["error"])
 
+    def test_the_whole_text_of_a_shortened_entry_can_be_read(self):
+        said = "A sentence that does not fit into a line of the menu, however wide it is drawn there."
+        self.modifiers.keys = {"ctrl"}
+        self.ask(cmd="press")
+        self.backend.hears = said
+        self.ask(cmd="release")
+        self.assertSoon(self.history)
+        self.daemon.menu.rebuild()
+        submenus = [action.menu() for action in self.daemon.menu.actions() if action.menu()]
+        cut = [menu for menu in submenus if any(entry.toolTip() == said for entry in menu.actions())]
+        self.assertEqual([menu.toolTipsVisible() for menu in cut], [True])
+
 
 class TalkingToT3(InTemporaryFolder):
     def setUp(self) -> None:

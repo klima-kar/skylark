@@ -20,16 +20,20 @@ HOLE = re.compile(r"\{[^}]*\}|%\d|<[^>]+>")
 WORD = re.compile(r"[A-Za-z]{2}")
 QML_STRING = re.compile(r'(qsTr\(\s*)?("(?:[^"\\\n]|\\.)*")')
 QML_TEXT = re.compile(
-    r"^\s*(?:Accessible\.\w+|text|title|subtitle|note|description|placeholder(?:Text)?)\s*:(.*)$",
-    re.MULTILINE,
+    r"\b(?:Accessible\.\w+|ToolTip\.text|text|label|title|subtitle|note|description|placeholder(?:Text)?)"
+    r"\s*:([^\n;,}]*(?:\n\s*[?:+][^\n;,}]*)*)"
 )
 QML_NOT_SHOWN = re.compile(r'(?:(?:qsTr|\.arg)\(\s*|[=!]==?\s*)"(?:[^"\\\n]|\\.)*"')
 PHRASE = re.compile(r"[A-Za-z][a-z]{2}")
 SHOWING_CALLS = {
+    "Check",
+    "QAction",
     "addAction",
     "addMenu",
     "heading",
+    "judge",
     "say",
+    "setText",
     "setToolTip",
     "show_error",
     "show_message",
@@ -38,6 +42,9 @@ SHOWING_CALLS = {
 }
 SHOWING_RECEIVERS = {"hud", "_hud", "notice", "notifications", "failed"}
 SHOWING_KEYWORDS = {"problem"}
+NOT_SHOWN = {"core", "assistant", "extra", "gpu", "warn", "fail"}
+SAME_IN_EVERY_LANGUAGE = {"T3 Code", "Ctrl", "Shift", "Alt"}
+COMMANDS = ("skylark ", "solaar ")
 TRANSLATING_CALLS = {"tr", "i18n.tr", "tr_in", "i18n.tr_in"}
 
 
@@ -65,8 +72,8 @@ class SourceFile:
     def untranslated(self) -> list[str]:
         if not self.is_qml:
             return [*_shown_as_it_is(ast.parse(self.text))]
-        shown = QML_NOT_SHOWN.sub("", "\n".join(QML_TEXT.findall(self.text)))
-        return [string for _, string in QML_STRING.findall(shown) if PHRASE.search(string)]
+        shown = "\n".join(QML_TEXT.findall(QML_NOT_SHOWN.sub("", self.text)))
+        return [text for _, string in QML_STRING.findall(shown) if _is_shown(text := json.loads(string))]
 
 
 def _strings(tree: ast.AST) -> Iterator[str]:
@@ -94,10 +101,18 @@ def _called(call: ast.Call) -> tuple[str, str]:
 def _words_outside_calls(node: ast.AST) -> Iterator[str]:
     if isinstance(node, ast.Call | ast.Subscript | ast.Compare):
         return
-    if isinstance(node, ast.Constant) and isinstance(node.value, str) and PHRASE.search(node.value):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and _is_shown(node.value):
         yield node.value
     for child in ast.iter_child_nodes(node):
         yield from _words_outside_calls(child)
+
+
+def _is_shown(text: str) -> bool:
+    return (
+        bool(PHRASE.search(text))
+        and text not in NOT_SHOWN | SAME_IN_EVERY_LANGUAGE
+        and not text.startswith(COMMANDS)
+    )
 
 
 def needs_translation(text: str) -> bool:

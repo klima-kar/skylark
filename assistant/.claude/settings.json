@@ -80,6 +80,8 @@
       "Bash(gdbus *)",
       "Bash(kdotool *)",
       "Bash(qdbus *)",
+      "Bash(qdbus-qt5 *)",
+      "Bash(qdbus-qt6 *)",
       "Bash(qdbus6 *)",
       "Bash(wmctrl *)",
       "Bash(xdotool *)",

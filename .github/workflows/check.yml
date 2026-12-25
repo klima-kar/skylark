@@ -22,4 +22,4 @@ jobs:
           fetch-depth: 0
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: dnf install -y $(python3 -c "from skylark.setup.packages import FEDORA; print(*FEDORA)")
-      - run: python3 -m unittest discover tests
+      - run: python3 -m unittest discover -s tests -t .

@@ -68,13 +68,15 @@ def routine(op: str, name: str | None, steps: list[dict[str, Any]], from_windows
 )
 def remind(text: str | None, seconds: float | None, at: str | None, cancel_all: bool) -> str:
     if cancel_all:
+        if (text, seconds, at) != (None, None, None):
+            raise ToolError("'cancel_all' goes alone: it sets no reminder")
         return f"ok, cancelled {ask({'cmd': 'remind', 'cancel': True}).get('cancelled')}"
     if (seconds is None) == (at is None):
         raise ToolError("give either 'seconds' or 'at'")
     if not text:
         raise ToolError("'text' is required")
     reply = ask({"cmd": "remind", "text": text, "seconds": seconds, "at": at})
-    return f"ok, will remind at {reply['at']}"
+    return f"ok, will remind at {reply['at']}: the user does not see this, so speak the time"
 
 
 @tool(

@@ -12,7 +12,8 @@ from skylark.client import Message, send
 SERVICE = "skylark.service"
 START_ATTEMPTS = 50
 START_PAUSE_SECONDS = 0.1
-BUSY_PAUSE_SECONDS = 0.5
+STATUS_PAUSE_SECONDS = 0.5
+IDLE_READINGS_TO_BELIEVE = 10
 SIGNS_OF_WORK = ("recording", "stage", "pending", "speaking", "assistant_working")
 
 Arguments = argparse.Namespace
@@ -117,8 +118,11 @@ def _start_recording(arguments: Arguments) -> None:
 
 
 def _restart(_arguments: Arguments) -> int:
-    while _is_busy(send({"cmd": "status"}) or {}):
-        time.sleep(BUSY_PAUSE_SECONDS)
+    idle_readings = 0
+    while idle_readings < IDLE_READINGS_TO_BELIEVE:
+        is_busy = _is_busy(send({"cmd": "status"}) or {})
+        idle_readings = 0 if is_busy else idle_readings + 1
+        time.sleep(STATUS_PAUSE_SECONDS)
     return subprocess.run(["systemctl", "--user", "restart", SERVICE], check=False).returncode
 
 

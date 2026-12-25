@@ -40,8 +40,9 @@ def speak(text: str, wait: bool, long: bool) -> str:
 @tool(
     "Ask for confirmation",
     "Ask the user yes or no, on screen and aloud; they click or say it. MUST be called before anything "
-    "final: sending, posting, buying, deleting, submitting. Only 'yes' means go on. Ask in the user's "
-    "language.",
+    "final: sending, posting, buying, deleting, submitting, updating or restarting a system, closing "
+    "unsaved work, a button without a telling name. Also when the command may be misheard and one reading "
+    "cannot be undone. Only 'yes' means go on, for that one action. Ask in the user's language.",
     Effect.ONLY_READS,
     question=Text(required=True),
     timeout_seconds=Number(default=30, minimum=5, maximum=300),
