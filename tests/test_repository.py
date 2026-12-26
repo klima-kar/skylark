@@ -1,3 +1,4 @@
+import functools
 import getpass
 import re
 import socket
@@ -44,6 +45,7 @@ def texts() -> dict[str, str]:
     return found
 
 
+@functools.cache
 def private_words() -> set[str]:
     own = {getpass.getuser(), socket.gethostname().split(".")[0], (git("config", "user.email") or "").strip()}
     return {word for word in own if word and "noreply" not in word and not already_public(word)}

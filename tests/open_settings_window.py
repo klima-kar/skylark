@@ -1,4 +1,5 @@
 import os
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -99,6 +100,7 @@ class OpenSettingsWindow(InTemporaryFolder):
         timer.start()
         while timer.elapsed() < milliseconds and not until():
             self.application.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
+            time.sleep(0.005)
 
     def wait_for_jobs(self) -> None:
         self.wait(3000, lambda: not self.backend.jobs.busy)
