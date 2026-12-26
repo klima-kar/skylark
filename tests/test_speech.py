@@ -455,7 +455,17 @@ class Backends(InTemporaryFolder):
         self.assertTrue(wait_until(lambda: self.backend.status().gpu == "off"))
         self.leave = None
         self.assertFalse(wait_until(lambda: self.backend.status().gpu != "off", seconds=0.3))
-        self.assertEqual(self.backend.transcribe("one")["backend"], "gpu")
+        self.replace(backend, "_RETURN_INTERVAL_WHEN_UNUSED_SECONDS", 0.05)
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+
+    def test_a_model_moved_to_the_cpu_by_the_user_does_not_sleep(self) -> None:
+        self.replace(backend, "_RETURN_INTERVAL_SECONDS", 0.05)
+        self.backend.keep_ready()
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+        self.leave = self.gpu_refusal = "another job"
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "off"))
+        self.config.mode = "cpu"
+        self.assertTrue(wait_until(lambda: self.backend.status().active == "cpu"))
 
     def test_unloads_when_idle(self) -> None:
         self.config.idle_unload_minutes = 0.002

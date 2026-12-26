@@ -283,7 +283,7 @@ class Backend:
 
     def _stay_ready(self) -> None:
         always_ready = self._wanted and self.config.idle_unload_minutes <= 0
-        sleeps_for_others = self._gave_way and not self._in_use()
+        sleeps_for_others = self.config.mode == "auto" and self._gave_way and not self._in_use()
         pause = _RETURN_INTERVAL_WHEN_UNUSED_SECONDS if sleeps_for_others else _RETURN_INTERVAL_SECONDS
         now = time.monotonic()
         if always_ready and now - self._last_return >= pause:
