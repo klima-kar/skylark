@@ -2,7 +2,8 @@ import io
 import json
 import sys
 import unittest
-from contextlib import redirect_stdout
+from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from skylark import paths
@@ -14,9 +15,11 @@ from skylark.setup import (
     desktop_checks,
     doctor,
     downloads,
+    installer,
     links,
     packages,
     speech_checks,
+    system,
 )
 from skylark.setup.check import Check
 from skylark.speech import gpu
@@ -135,11 +138,14 @@ class Speech(InTemporaryFolder):
     def test_a_card_that_is_not_set_up(self) -> None:
         self.replace(gpu, "runtime", lambda _wanted: "docker")
         self.replace(gpu, "image_exists", lambda _image: False)
+        self.replace(gpu, "docker_answers", lambda: True)
         self.replace(gpu, "vram_gb", lambda: gpu.Memory(1, 16))
         config = Config(cpu_python=sys.executable, models_dir=str(self.folder))
         python, model, card = speech_checks.whisper(config)
         self.assertEqual((python.state, model.state, card.state), ("ok", "fail", "warn"))
         self.assertIn("There is a card (16 GB VRAM), but it lacks the image", card.detail)
+        self.replace(gpu, "docker_answers", lambda: False)
+        self.assertIn("it lacks access to Docker", list(speech_checks.whisper(config))[-1].detail)
         self.replace(gpu, "image_exists", lambda _image: True)
         self.assertEqual(len(list(speech_checks.whisper(config))), 5)
         config.mode = "cpu"
@@ -152,6 +158,41 @@ class Speech(InTemporaryFolder):
         self.assertEqual((missing.state, missing.fix), ("warn", "skylark fetch voice pl_PL-gosia-medium"))
         voice.touch()
         self.assertEqual([check.state for check in speech_checks.voice(config)], ["ok"])
+
+
+class Installation(InTemporaryFolder):
+    def setUp(self) -> None:
+        super().setUp()
+        self.commands: list[tuple[str, ...]] = []
+        self.answers = False
+        self.replace(gpu, "docker_answers", lambda: self.answers)
+        self.replace(gpu, "image_exists", lambda _image: False)
+        self.replace(installer, "_run", lambda *command: self.commands.append(command))
+        self.replace(system, "_as_root", lambda *command: self.commands.append(command))
+        self.replace(system, "_install_packages", lambda: None)
+        self.replace(system, "_allow_typing_and_clicking", lambda: None)
+        self.replace(system, "_AMD_COMPUTE", self.folder)
+
+    def output(self, step: Callable[[], None]) -> str:
+        with redirect_stdout(io.StringIO()) as output, redirect_stderr(output):
+            step()
+        return output.getvalue()
+
+    def test_the_image_waits_for_access_to_docker(self) -> None:
+        settings = Config(gpu_runtime="docker")
+        self.assertIn("log in again", self.output(lambda: installer._install_gpu_support(settings)))
+        self.assertEqual(self.commands, [])
+        self.answers = True
+        self.output(lambda: installer._install_gpu_support(settings))
+        self.assertEqual(self.commands[0][:2], ("docker", "build"))
+
+    def test_only_an_installed_docker_is_enabled(self) -> None:
+        self.replace(system.shutil, "which", lambda _name: None)
+        self.output(system.prepare)
+        self.assertEqual(self.commands, [])
+        self.replace(system.shutil, "which", lambda name: name)
+        self.output(system.prepare)
+        self.assertIn("usermod -aG docker", self.commands[0][2])
 
 
 class Assistant(InTemporaryFolder):

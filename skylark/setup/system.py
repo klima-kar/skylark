@@ -9,10 +9,10 @@ from skylark import paths
 from skylark.i18n import tr
 from skylark.setup import packages
 from skylark.setup.console import detail, heading, warn
+from skylark.speech import gpu
 
 _VIRTUAL_INPUT = Path("/dev/uinput")
 _AMD_COMPUTE = Path("/dev/kfd")
-_DOCKER_SOCKET = Path("/run/docker.sock")
 _ALLOW_DOCKER = 'systemctl enable --now docker.service && usermod -aG docker "$1"'
 _ALLOW_VIRTUAL_INPUT = """
 install -m644 "$1" /etc/udev/rules.d/60-skylark.rules
@@ -26,7 +26,7 @@ udevadm settle
 
 def prepare() -> None:
     _install_packages()
-    if _AMD_COMPUTE.exists():
+    if _AMD_COMPUTE.exists() and shutil.which("docker"):
         _allow_docker()
     _allow_typing_and_clicking()
 
@@ -46,7 +46,7 @@ def _install_packages() -> None:
 
 def _allow_docker() -> None:
     heading(tr("Whisper on the graphics card"))
-    if os.access(_DOCKER_SOCKET, os.W_OK):
+    if gpu.docker_answers():
         detail(tr("granted"))
         return
     _as_root("sh", "-ec", _ALLOW_DOCKER, "sh", getpass.getuser())

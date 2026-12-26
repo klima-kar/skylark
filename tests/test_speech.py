@@ -265,7 +265,10 @@ class Placement(InTemporaryFolder):
         self.assertEqual(self.refusal(), "mode: CPU only")
         self.config.mode = "auto"
         self.replace(gpu, "image_exists", lambda _image: False)
+        self.replace(gpu, "docker_answers", lambda: True)
         self.assertIn("skylark install --gpu", self.refusal())
+        self.replace(gpu, "docker_answers", lambda: False)
+        self.assertIn("no access to Docker", self.refusal())
 
     def test_leaving_the_gpu(self) -> None:
         self.assertIsNone(placement.reason_to_leave_gpu(self.config, set(), loaded=True))

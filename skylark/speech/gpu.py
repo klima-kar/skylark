@@ -64,17 +64,20 @@ def image_exists(image: str) -> bool:
     checked_at, exists = _image_checks.get(image, (0.0, False))
     if image in _image_checks and time.monotonic() - checked_at < _IMAGE_REMEMBERED_SECONDS:
         return exists
-    try:
-        exists = _docker_knows(image)
-    except (OSError, subprocess.TimeoutExpired):
-        exists = False
+    exists = _docker_succeeds("image", "inspect", "-f", "{{.Id}}", image)
     _image_checks[image] = (time.monotonic(), exists)
     return exists
 
 
-def _docker_knows(image: str) -> bool:
-    inspect = ["docker", "image", "inspect", "-f", "{{.Id}}", image]
-    return subprocess.run(inspect, capture_output=True, timeout=10).returncode == 0
+def docker_answers() -> bool:
+    return _docker_succeeds("version")
+
+
+def _docker_succeeds(*arguments: str) -> bool:
+    try:
+        return subprocess.run(["docker", *arguments], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def rocm_pids() -> set[int]:

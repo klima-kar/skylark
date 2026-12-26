@@ -84,6 +84,8 @@ def _install_gpu_support(settings: Config) -> None:
     match gpu.runtime(settings.gpu_runtime):
         case "docker" if gpu.image_exists(settings.image):
             detail(settings.image)
+        case "docker" if not gpu.docker_answers():
+            warn(tr("no access to Docker yet: log in again, then run skylark install --gpu"))
         case "docker":
             detail(tr("building {image} (downloads ROCm, 10 to 20 minutes)", image=settings.image))
             _run("docker", "build", "-t", settings.image, str(paths.REPOSITORY / "docker/whisper"))
