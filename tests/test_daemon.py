@@ -6,6 +6,7 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -122,7 +123,17 @@ class Dictating(RunningDaemon):
                 self.shortcuts.released.emit("dictate")
                 self.assertSoon(lambda: self.typer.typed == ["First. "])
                 self.assertSoon(lambda: not self.ask(cmd="status")["pending"])
+                self.assertEqual("error" in self.sounds.played, ending == "crash")
                 self.backend.crash = None
+
+    def test_with_a_held_shortcut_a_failure_to_type_is_heard(self):
+        self.hold_the_shortcut_and_say("First.")
+        self.replace(self.typer, "type", mock.Mock(side_effect=OSError("no keyboard")))
+        with self.assertLogs("skylark", "ERROR"):
+            self.shortcuts.released.emit("dictate")
+            self.assertSoon(lambda: "error" in self.sounds.played)
+        self.assertSoon(self.history)
+        self.assertEqual(self.history()[0]["text"], "First. First.")
 
     def test_with_a_held_shortcut_the_whole_dictation_answers_a_question(self):
         self.desk.confirm_pending = True
