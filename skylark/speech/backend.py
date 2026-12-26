@@ -22,7 +22,8 @@ log = logging.getLogger("skylark.backend")
 
 _WATCH_INTERVAL_SECONDS = 2.0
 _RETURN_INTERVAL_SECONDS = 30.0
-_WORTH_TELLING_SECONDS = 600
+_RETURN_INTERVAL_WHEN_UNUSED_SECONDS = 300.0
+_IN_USE_SECONDS = 600
 _LOADING_TIMEOUT_SECONDS = 120
 _TRIES = 3
 
@@ -49,7 +50,8 @@ class Backend:
         self._last_used = -math.inf
         self._transcribing = 0
         self._wanted = False
-        self._next_return = 0.0
+        self._gave_way = False
+        self._last_return = -math.inf
         self._lock = threading.RLock()
         self._workers_changed = threading.Condition(self._lock)
         self._stopping = threading.Event()
@@ -59,7 +61,8 @@ class Backend:
     def keep_ready(self) -> None:
         with self._lock:
             self._wanted = True
-            self._next_return = 0.0
+            self._gave_way = False
+            self._last_return = -math.inf
 
     def prepare(self) -> None:
         with self._lock:
@@ -134,14 +137,14 @@ class Backend:
         for worker in workers:
             worker.stop()
 
-    def _load_the_best(self) -> None:
+    def _load_the_best(self, cpu_too: bool = True) -> None:
         if Device.GPU not in self._workers and self.config.mode != "cpu":
             try:
                 self._start_on_gpu()
                 return
             except GpuUnavailableError as unavailable:
                 self._note = unavailable.reason
-        if not self._workers:
+        if not self._workers and cpu_too:
             self._start_on_cpu()
 
     def _start_on_gpu(self) -> None:
@@ -176,6 +179,8 @@ class Backend:
                 model=worker.model,
                 seconds=worker.load_seconds,
             )
+            if worker.device == Device.GPU:
+                self._gave_way = False
             self._drop_cpu_once_gpu_serves()
             self._workers_changed.notify_all()
         self._on_change()
@@ -268,8 +273,9 @@ class Backend:
         loaded = worker.ready.is_set()
         if reason := placement.reason_to_leave_gpu(self.config, self._own_gpu_pids(), loaded):
             self.unload(Device.GPU, reason)
-            self._next_return = time.monotonic() + _RETURN_INTERVAL_SECONDS
-            if time.monotonic() - self._last_used < _WORTH_TELLING_SECONDS:
+            self._gave_way = True
+            self._last_return = time.monotonic()
+            if self._in_use():
                 self._notify(
                     tr("{name} has left the GPU", name=NAME),
                     tr("{why}. The next dictation runs on the CPU.", why=reason),
@@ -277,10 +283,15 @@ class Backend:
 
     def _stay_ready(self) -> None:
         always_ready = self._wanted and self.config.idle_unload_minutes <= 0
+        sleeps_for_others = self.config.mode == "auto" and self._gave_way and not self._in_use()
+        pause = _RETURN_INTERVAL_WHEN_UNUSED_SECONDS if sleeps_for_others else _RETURN_INTERVAL_SECONDS
         now = time.monotonic()
-        if always_ready and now >= self._next_return:
-            self._next_return = now + _RETURN_INTERVAL_SECONDS
-            self._load_the_best()
+        if always_ready and now - self._last_return >= pause:
+            self._last_return = now
+            self._load_the_best(cpu_too=not sleeps_for_others)
+
+    def _in_use(self) -> bool:
+        return time.monotonic() - self._last_used < _IN_USE_SECONDS
 
     def _unload_when_idle(self) -> None:
         if self._seconds_to_unload() == 0:

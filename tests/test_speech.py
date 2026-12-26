@@ -417,9 +417,9 @@ class Backends(InTemporaryFolder):
         self.replace(backend, "_RETURN_INTERVAL_SECONDS", 0.05)
         self.backend.keep_ready()
         self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+        self.backend.transcribe("one")
         self.leave = self.gpu_refusal = "a game"
         self.assertTrue(wait_until(lambda: self.backend.status().active == "cpu"))
-        self.assertEqual(self.notices, [])
         self.leave = self.gpu_refusal = ""
         self.assertTrue(wait_until(lambda: self.backend.status().active == "gpu"))
         self.backend.unload_all()
@@ -432,8 +432,40 @@ class Backends(InTemporaryFolder):
         self.backend.keep_ready()
         self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
         self.leave = self.gpu_refusal = "a game"
-        self.assertTrue(wait_until(lambda: self.backend.status().active == "cpu"))
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "off"))
         self.assertEqual(self.notices, [])
+
+    def test_an_unused_model_that_left_the_gpu_sleeps_until_it_is_needed(self) -> None:
+        self.replace(backend, "_RETURN_INTERVAL_SECONDS", 0.05)
+        self.replace(backend, "_RETURN_INTERVAL_WHEN_UNUSED_SECONDS", 0.05)
+        self.backend.keep_ready()
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+        self.leave = self.gpu_refusal = "a game"
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "off"))
+        self.assertFalse(wait_until(lambda: self.backend.status().cpu != "off", seconds=0.3))
+        self.assertEqual(self.backend.transcribe("one")["backend"], "cpu")
+        self.leave = self.gpu_refusal = ""
+        self.assertTrue(wait_until(lambda: self.backend.status().active == "gpu"))
+
+    def test_an_unused_model_does_not_hurry_back_to_the_gpu(self) -> None:
+        self.replace(backend, "_RETURN_INTERVAL_SECONDS", 0.05)
+        self.backend.keep_ready()
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+        self.leave = "another job"
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "off"))
+        self.leave = None
+        self.assertFalse(wait_until(lambda: self.backend.status().gpu != "off", seconds=0.3))
+        self.replace(backend, "_RETURN_INTERVAL_WHEN_UNUSED_SECONDS", 0.05)
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+
+    def test_a_model_moved_to_the_cpu_by_the_user_does_not_sleep(self) -> None:
+        self.replace(backend, "_RETURN_INTERVAL_SECONDS", 0.05)
+        self.backend.keep_ready()
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "ready"))
+        self.leave = self.gpu_refusal = "another job"
+        self.assertTrue(wait_until(lambda: self.backend.status().gpu == "off"))
+        self.config.mode = "cpu"
+        self.assertTrue(wait_until(lambda: self.backend.status().active == "cpu"))
 
     def test_unloads_when_idle(self) -> None:
         self.config.idle_unload_minutes = 0.002

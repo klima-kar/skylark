@@ -165,6 +165,7 @@ class FakeBackend:
         self.for_assistant: list[bool] = []
         self.unloaded: list[str] = []
         self.kept_ready = 0
+        self.shown = READY
 
     def transcribe(self, clip: str, context: str = "", assistant: bool = False) -> dict[str, Any]:
         assert Path(clip).exists()
@@ -174,7 +175,7 @@ class FakeBackend:
         return {"text": self.hears, "backend": "gpu", "model": "large-v3", "ms": 100, "context": context}
 
     def status(self) -> Status:
-        return READY
+        return self.shown
 
     def unload_all(self, reason: str) -> None:
         self.unloaded.append(reason)

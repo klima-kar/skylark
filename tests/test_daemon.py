@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ from skylark.daemon.service import survive_errors_in_qt_slots
 from skylark.daemon.session import Mode
 from skylark.daemon.transcription import Stage
 from skylark.speech.recorder import RATE
-from tests.running_daemon import FakeBackend, FakeSpeaker, RunningDaemon, wait_until
+from tests.running_daemon import READY, FakeBackend, FakeSpeaker, RunningDaemon, wait_until
 from tests.temporary import InTemporaryFolder
 
 
@@ -56,6 +57,12 @@ class Dictating(RunningDaemon):
         self.speak("Second.")
         self.assertSoon(self.history)
         self.assertEqual(self.history()[0]["text"], "First. Second.")
+
+    def test_a_cpu_that_still_loads_gets_the_whole_recording_at_once(self):
+        self.backend.shown = replace(READY, gpu="off", cpu="loading", active=None)
+        self.ask(cmd="press")
+        self.assertSoon(lambda: self.microphone.on_phrase)
+        self.assertFalse(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32), None))
 
     def test_a_draft_written_in_the_last_pause_is_typed_without_another_pass(self):
         self.backend.hears = "Drafted."

@@ -187,7 +187,7 @@ class Dictation(QObject):
         if self._settings.stream != "gpu":
             return self._settings.stream != "never"
         status = self._backend.status()
-        every_pass_costs_the_same_seconds = status.active == "cpu" and status.gpu != "loading"
+        every_pass_costs_the_same_seconds = status.cpu != "off" and status.gpu == "off"
         return not every_pass_costs_the_same_seconds
 
     def _notice_late_modifier(self, session: Session) -> None:
