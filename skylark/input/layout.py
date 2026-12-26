@@ -58,12 +58,14 @@ def _ask_kde(method: str, otherwise: Any) -> Any:
 
     message = QDBusMessage.createMethodCall("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", method)
     reply = QDBusConnection.sessionBus().call(message, timeout=_KDE_TIMEOUT_MS)
-    answered = reply.type() == QDBusMessage.MessageType.ReplyMessage
-    return reply.arguments()[0] if answered else otherwise
+    answers = reply.arguments() if reply.type() == QDBusMessage.MessageType.ReplyMessage else []
+    return answers[0] if answers else otherwise
 
 
 def _variants() -> list[str]:
-    home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    home = os.environ.get("XDG_CONFIG_HOME", "")
+    if not Path(home).is_absolute():
+        home = str(Path.home() / ".config")
     shared = (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":")
     try:
         files = tuple(_stamp(Path(folder, "kxkbrc")) for folder in [home, *shared])

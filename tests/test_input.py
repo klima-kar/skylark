@@ -179,6 +179,16 @@ class Layouts(InTemporaryFolder):
             self.answers(("kreadconfig6", variant))
             self.assertEqual(layout.current(), ("pl", variant))
 
+    def test_a_relative_folder_of_settings_is_ignored_as_kde_does(self):
+        self.kde = {"getLayoutsList": [("pl", "", "Polish")]}
+        written = self.folder / ".config/kxkbrc"
+        written.parent.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative", "HOME": str(self.folder)}):
+            for variant in ("dvorak", "legacy"):
+                written.write_text(variant)
+                self.answers(("kreadconfig6", variant))
+                self.assertEqual(layout.current(), ("pl", variant))
+
     def test_the_layout_of_the_system_without_kde(self):
         self.answers(("localectl", "  X11 Layout: de,us\n  X11 Variant: nodeadkeys,\n"))
         self.assertEqual(layout.current(), ("de", "nodeadkeys"))
