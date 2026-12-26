@@ -59,7 +59,7 @@ def _graphics_card(config: Config, python: Path) -> Iterator[Check]:
         problem = tr("No AMD card with ROCm and no NVIDIA card: the processor does it (~4 s a sentence).")
         yield Check("gpu", title, "warn", problem)
         return
-    if runtime == "podman":
+    if runtime == "docker":
         ready, needed = gpu.image_exists(config.image), tr("the image {image}", image=config.image)
     else:
         ready, needed = gpu.cuda_env(python) is not None, tr("the CUDA libraries")

@@ -7,7 +7,7 @@ After=graphical-session.target plasma-plasmashell.service
 ExecStart=%h/.local/bin/skylark daemon
 Restart=on-failure
 RestartSec=3
-ExecStopPost=-/usr/bin/podman rm -f -t 2 skylark-gpu
+ExecStopPost=-/usr/bin/docker stop -t 2 skylark-gpu
 
 [Install]
 WantedBy=graphical-session.target

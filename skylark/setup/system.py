@@ -1,3 +1,4 @@
+import getpass
 import os
 import shutil
 import subprocess
@@ -11,6 +12,8 @@ from skylark.setup.console import detail, heading, warn
 
 _VIRTUAL_INPUT = Path("/dev/uinput")
 _AMD_COMPUTE = Path("/dev/kfd")
+_DOCKER_SOCKET = Path("/run/docker.sock")
+_ALLOW_DOCKER = 'systemctl enable --now docker.service && usermod -aG docker "$1"'
 _ALLOW_VIRTUAL_INPUT = """
 install -m644 "$1" /etc/udev/rules.d/60-skylark.rules
 echo uinput > /etc/modules-load.d/skylark.conf
@@ -23,20 +26,31 @@ udevadm settle
 
 def prepare() -> None:
     _install_packages()
+    if _AMD_COMPUTE.exists():
+        _allow_docker()
     _allow_typing_and_clicking()
 
 
 def _install_packages() -> None:
     heading(tr("System packages"))
     missing = packages.missing()
-    if _AMD_COMPUTE.exists() and not shutil.which("podman"):
-        missing.append("podman")
+    if _AMD_COMPUTE.exists() and not shutil.which("docker"):
+        missing.append("moby-engine")
     if not missing:
         detail(tr("complete"))
     elif shutil.which("dnf"):
         _as_root("dnf", "install", "-y", *missing)
     else:
         warn(tr("This is not Fedora. Install the counterparts of: {names}", names=", ".join(missing)))
+
+
+def _allow_docker() -> None:
+    heading(tr("Whisper on the graphics card"))
+    if os.access(_DOCKER_SOCKET, os.W_OK):
+        detail(tr("granted"))
+        return
+    _as_root("sh", "-ec", _ALLOW_DOCKER, "sh", getpass.getuser())
+    warn(tr("it starts working after the next login"))
 
 
 def _allow_typing_and_clicking() -> None:

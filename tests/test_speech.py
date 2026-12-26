@@ -238,7 +238,7 @@ class Games(InTemporaryFolder):
 class Placement(InTemporaryFolder):
     def setUp(self) -> None:
         super().setUp()
-        self.config = Config(models_dir=str(self.folder), gpu_runtime="podman", idle_unload_minutes=0)
+        self.config = Config(models_dir=str(self.folder), gpu_runtime="docker", idle_unload_minutes=0)
         self.replace(Config, "model_path", lambda config, name: Path(config.models_dir) / name)
         self.replace(gpu, "image_exists", lambda _image: True)
         self.replace(gpu, "rocm_pids", set)
@@ -303,6 +303,7 @@ class Launching(InTemporaryFolder):
         command = container.command("image", Path("/w.py"), Path("/models"), Path("/models/a/b"))
         self.assertEqual(command[-2:], ["--model", "/data/models/a/b"])
         self.assertIn("CT2_CUDA_ALLOCATOR=cub_caching", command)
+        self.assertEqual(command[command.index("--user") + 1], f"{os.getuid()}:{os.getgid()}")
         command = container.command("image", Path("/w.py"), Path("/models"), Path("/own"))
         self.assertEqual(command[-2:], ["--model", "/data/model"])
         self.assertIn("/own:/data/model:ro", command)

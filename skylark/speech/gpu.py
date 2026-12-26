@@ -27,10 +27,10 @@ class Memory(NamedTuple):
 
 
 def runtime(wanted: str = "auto") -> str | None:
-    if wanted in ("podman", "venv"):
+    if wanted in ("docker", "venv"):
         return wanted
     if _ROCM_DEVICE.exists():
-        return "podman"
+        return "docker"
     return "venv" if shutil.which("nvidia-smi") else None
 
 
@@ -65,11 +65,16 @@ def image_exists(image: str) -> bool:
     if image in _image_checks and time.monotonic() - checked_at < _IMAGE_REMEMBERED_SECONDS:
         return exists
     try:
-        exists = subprocess.run(["podman", "image", "exists", image], timeout=10).returncode == 0
+        exists = _docker_knows(image)
     except (OSError, subprocess.TimeoutExpired):
         exists = False
     _image_checks[image] = (time.monotonic(), exists)
     return exists
+
+
+def _docker_knows(image: str) -> bool:
+    inspect = ["docker", "image", "inspect", "-f", "{{.Id}}", image]
+    return subprocess.run(inspect, capture_output=True, timeout=10).returncode == 0
 
 
 def rocm_pids() -> set[int]:

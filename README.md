@@ -64,7 +64,7 @@ Tested on **Fedora** with an **AMD GPU** (ROCm). NVIDIA GPU support is implement
 | Software | Python 3.12+, `uv`, write access to `/dev/uinput`, and a keyboard layout with the letters of your language |
 | Assistant only | [T3 Code](https://t3.codes) (`t3` CLI) with a signed-in model provider; dictation works without it |
 
-On Fedora, `bin/skylark install --system` installs `python3-pyqt6`, `python3-evdev`, `python3-numpy`, `python3-pillow`, `python3-gobject`, `at-spi2-core`, `qt6-qtdeclarative`, `layer-shell-qt`, `pipewire-utils`, `wl-clipboard`, `libnotify`, and `uv` (plus `podman` if `/dev/kfd` is present). On other distributions, install the matching packages yourself.
+On Fedora, `bin/skylark install --system` installs `python3-pyqt6`, `python3-evdev`, `python3-numpy`, `python3-pillow`, `python3-gobject`, `at-spi2-core`, `qt6-qtdeclarative`, `layer-shell-qt`, `pipewire-utils`, `wl-clipboard`, `libnotify`, and `uv` (plus `moby-engine`, its service and the `docker` group if `/dev/kfd` is present and there is no `docker` yet). On other distributions, install the matching packages yourself.
 
 The default assistant provider is Claude Code (using the `claude` CLI to register desktop tools). Other providers in T3 Code work after adding the `skylark` MCP server in T3 Code, though without Claude Code hooks they do not pause shell commands for confirmation and receive "stop" or corrections only on their next desktop tool call.
 
@@ -72,7 +72,7 @@ The default assistant provider is Claude Code (using the `claude` CLI to registe
 
 | Optional | What it adds |
 |---|---|
-| AMD GPU (ROCm, x86_64) | Faster Whisper and live typing through `podman` and `/dev/kfd`; needs about 25 GB extra disk space |
+| AMD GPU (ROCm, x86_64) | Faster Whisper and live typing through Docker and `/dev/kfd`; needs about 25 GB extra disk space |
 | NVIDIA GPU (CUDA 12) | Faster Whisper through `nvidia-smi` and CUDA libraries; needs about 5 GB extra disk space (untested on a real card) |
 | Solaar | Lets a Logitech mouse button trigger Skylark directly (`skylark mouse`); other mice can map side buttons in KDE System Settings -> Mouse |
 | `yt-dlp` | Lets the assistant find a YouTube video or a channel's newest video before opening it |
@@ -132,8 +132,7 @@ Modifier keys with the Solaar button and double-`Esc` stopping require read acce
 ## Development
 
 ```sh
-python3 -m unittest discover -s tests -t .
-uvx ruff check && uvx ruff format --check
+bin/verify        # style and tests, what CI runs
 skylark restart   # waits until it neither records nor works
 ```
 

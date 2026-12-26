@@ -49,7 +49,7 @@ def _missing_for_gpu(config: Config) -> str | None:
     match gpu.runtime(config.gpu_runtime):
         case None:
             return tr("no supported graphics card (AMD with ROCm, or NVIDIA)")
-        case "podman" if not gpu.image_exists(config.image):
+        case "docker" if not gpu.image_exists(config.image):
             return tr("the image {image} is missing (skylark install --gpu)", image=config.image)
         case "venv" if gpu.cuda_env(Path(config.cpu_python).expanduser()) is None:
             return tr("Whisper's environment lacks the CUDA libraries (skylark install --gpu)")

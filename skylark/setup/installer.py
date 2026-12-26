@@ -52,7 +52,7 @@ def uninstall() -> None:
     heading(tr("Left for you to delete"))
     for path in (paths.DATA_DIR, paths.STATE_DIR, paths.CONFIG_DIR, settings.models_path, paths.REPOSITORY):
         detail(path)
-    detail(f"podman rmi {settings.image}")
+    detail(f"docker rmi {settings.image}")
     detail("/etc/udev/rules.d/60-skylark.rules, /etc/modules-load.d/skylark.conf")
 
 
@@ -82,11 +82,11 @@ def _install_voice(settings: Config) -> None:
 def _install_gpu_support(settings: Config) -> None:
     heading(tr("Whisper on the graphics card"))
     match gpu.runtime(settings.gpu_runtime):
-        case "podman" if gpu.image_exists(settings.image):
+        case "docker" if gpu.image_exists(settings.image):
             detail(settings.image)
-        case "podman":
+        case "docker":
             detail(tr("building {image} (downloads ROCm, 10 to 20 minutes)", image=settings.image))
-            _run("podman", "build", "-t", settings.image, str(paths.REPOSITORY / "docker/whisper"))
+            _run("docker", "build", "-t", settings.image, str(paths.REPOSITORY / "docker/whisper"))
         case "venv":
             _install_python_packages(settings.cpu_python, "requirements-whisper-nvidia.txt")
         case _:
@@ -106,7 +106,7 @@ def _download_models(settings: Config) -> None:
 
 def _gpu_is_ready(settings: Config) -> bool:
     match gpu.runtime(settings.gpu_runtime):
-        case "podman":
+        case "docker":
             return gpu.image_exists(settings.image)
         case "venv":
             return gpu.cuda_env(Path(settings.cpu_python).expanduser()) is not None

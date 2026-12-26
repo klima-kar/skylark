@@ -248,7 +248,7 @@ class Backend:
         return max(0.0, self.config.idle_unload_minutes * 60 - idle)
 
     def _watch(self) -> None:
-        if shutil.which("podman"):
+        if shutil.which("docker"):
             _remove_container_of_a_crashed_daemon()
         while not self._stopping.is_set():
             with self._lock:

@@ -133,7 +133,7 @@ class Desktop(InTemporaryFolder):
 
 class Speech(InTemporaryFolder):
     def test_a_card_that_is_not_set_up(self) -> None:
-        self.replace(gpu, "runtime", lambda _wanted: "podman")
+        self.replace(gpu, "runtime", lambda _wanted: "docker")
         self.replace(gpu, "image_exists", lambda _image: False)
         self.replace(gpu, "vram_gb", lambda: gpu.Memory(1, 16))
         config = Config(cpu_python=sys.executable, models_dir=str(self.folder))
