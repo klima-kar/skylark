@@ -1,4 +1,6 @@
 import time
+from collections.abc import Callable
+from typing import Any
 
 from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtGui import QColor, QGuiApplication, QIcon, QPalette
@@ -33,6 +35,7 @@ class Tray(QObject):
         self._backend = backend
         self._error_until = 0.0
         self._frame = 0
+        self._shown: tuple[Callable[..., QIcon], tuple[Any, ...]] | None = None
         self._icon = QSystemTrayIcon()
         self._icon.activated.connect(self._on_activated)
         self._icon.setContextMenu(menu)
@@ -52,8 +55,9 @@ class Tray(QObject):
     def refresh(self) -> None:
         if self._something_moves() and not self._animation.isActive():
             self._animation.start()
-        self._icon.setIcon(self._picture())
-        self._icon.setToolTip(self._overview.tooltip())
+        self._draw()
+        if (tooltip := self._overview.tooltip()) != self._icon.toolTip():
+            self._icon.setToolTip(tooltip)
 
     def show_message(self, title: str, text: str) -> None:
         self._icon.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, MESSAGE_MS)
@@ -73,7 +77,7 @@ class Tray(QObject):
         self._frame = (self._frame + 1) % FRAMES_IN_A_CYCLE
         if not self._something_moves():
             self._animation.stop()
-        self._icon.setIcon(self._picture())
+        self._draw()
 
     def _something_moves(self) -> bool:
         status = self._backend.status()
@@ -87,19 +91,26 @@ class Tray(QObject):
     def _shows_error(self) -> bool:
         return time.monotonic() < self._error_until
 
-    def _picture(self) -> QIcon:
+    def _draw(self) -> None:
+        picture = self._picture()
+        if picture != self._shown:
+            self._shown = picture
+            draw, arguments = picture
+            self._icon.setIcon(draw(*arguments))
+
+    def _picture(self) -> tuple[Callable[..., QIcon], tuple[Any, ...]]:
         phase = self._frame / FRAMES_IN_A_CYCLE
         if recording := self._dictation.current:
-            return icons.recording(self._dictation.level, phase, RECORDING_COLORS[recording.session.mode])
+            return icons.recording, (self._dictation.level, phase, RECORDING_COLORS[recording.session.mode])
         if self._transcriber.busy:
-            return icons.working(phase)
+            return icons.working, (phase,)
         if self._shows_error():
-            return icons.error(_panel_text_color())
+            return icons.error, (_panel_text_color(),)
         if self._dictation.paused:
-            return icons.paused()
+            return icons.paused, ()
         status = self._backend.status()
         loading = status.active is None and "loading" in (status.gpu, status.cpu)
-        return icons.idle(_panel_text_color(), status.active, loading, phase)
+        return icons.idle, (_panel_text_color(), status.active, loading, phase if loading else 0.0)
 
 
 def _panel_text_color() -> QColor:
