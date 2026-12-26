@@ -48,7 +48,7 @@ class Recognition(QObject):
         runtime = gpu.runtime(self._settings.config.gpu_runtime)
         if runtime is None:
             return tr("There is no AMD card with ROCm and no NVIDIA card. Whisper runs on the processor.")
-        maker = "AMD (ROCm)" if runtime == "podman" else "NVIDIA (CUDA)"
+        maker = "AMD (ROCm)" if runtime == "docker" else "NVIDIA (CUDA)"
         memory = gpu.vram_gb()
         return maker + (tr(", {size:.0f} GB of memory", size=memory[1]) if memory else "")
 

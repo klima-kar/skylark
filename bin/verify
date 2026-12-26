@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")/.."
+
+ruff="$(grep -om1 'ruff==[0-9.]*' .github/workflows/check.yml)"
+uvx "${ruff/==/@}" format --check .
+uvx "${ruff/==/@}" check .
+python3 -m unittest discover -s tests -t .
