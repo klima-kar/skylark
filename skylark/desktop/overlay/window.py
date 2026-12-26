@@ -3,7 +3,7 @@ import time
 from collections.abc import Callable
 
 from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QPainter, QPaintEvent, QScreen
+from PyQt6.QtGui import QPainter, QPaintEvent, QRegion, QScreen
 from PyQt6.QtWidgets import QWidget
 
 log = logging.getLogger("skylark.overlay")
@@ -18,7 +18,7 @@ LAYER_SHELL_PROPERTIES = {
     "exclusionZone": COVERS_PANELS,
 }
 
-Paint = Callable[[QPainter, QRectF, float], None]
+Paint = Callable[[QPainter, QRectF, float, QRegion], None]
 
 
 class OverlayWindow(QWidget):
@@ -60,7 +60,8 @@ class OverlayWindow(QWidget):
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         painter.translate(-self.area.topLeft())
-        self._paint(painter, self.area, time.monotonic())
+        dirty = event.region().translated(self.area.topLeft().toPoint())
+        self._paint(painter, self.area, time.monotonic(), dirty)
         painter.end()
 
     def _create_layer_surface_while_still_empty(self) -> None:
