@@ -207,23 +207,32 @@ class LayoutsOverDBus(InTemporaryFolder):
         self.addCleanup(process.kill)
         return process.stdout.readline().strip()
 
-    def test_asked_from_a_thread_of_a_program_without_qt_application(self):
+    def setUp(self):
+        super().setUp()
         self.environment = {
             **os.environ,
             "XDG_CONFIG_HOME": str(self.folder),
             "XDG_CONFIG_DIRS": str(self.folder / "shared"),
         }
-        address = self.start("dbus-daemon", "--session", "--nofork", "--print-address")
-        self.environment["DBUS_SESSION_BUS_ADDRESS"] = address
-        self.assertEqual(
-            self.start(sys.executable, "-m", "tests.fake_keyboard", '["us", "pl"]', "1"), "ready"
+        self.environment["DBUS_SESSION_BUS_ADDRESS"] = self.start(
+            "dbus-daemon", "--session", "--nofork", "--print-address"
         )
-        asking = (
+
+    def test_asked_from_a_thread_of_a_program_without_qt_application(self):
+        keyboard = (sys.executable, "-m", "tests.fake_keyboard", '["us", "pl"]', "1")
+        self.assertEqual(self.start(*keyboard), "ready")
+        self.assertEqual(self.asked("layout._from_kde()"), "('pl', '')")
+
+    def test_an_error_is_no_answer(self):
+        self.assertEqual(self.asked("layout._from_kde()"), "None")
+
+    def asked(self, question: str) -> str:
+        program = (
             "import threading; from skylark.input import layout; "
-            "thread = threading.Thread(target=lambda: print(*layout.current(), sep=',')); "
+            f"thread = threading.Thread(target=lambda: print({question})); "
             "thread.start(); thread.join()"
         )
-        self.assertEqual(self.start(sys.executable, "-c", asking), "pl,")
+        return self.start(sys.executable, "-c", program)
 
 
 class Typing(InTemporaryFolder):
