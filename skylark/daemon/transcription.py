@@ -144,7 +144,7 @@ class Transcriber(QObject):
             self._enter(Stage.TRANSCRIBING)
             if job.audio.size >= RATE * SHORTEST_CLIP_SECONDS:
                 self._use(self._recognize(job), job)
-        if job.final and job.session.untyped:
+        if job.final and job.session.may_be_typed_now:
             with self._noting_errors(job.session):
                 self._type_or_answer(" ".join(job.session.untyped), job.session)
         self.stage = Stage.IDLE

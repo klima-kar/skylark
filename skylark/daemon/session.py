@@ -59,6 +59,10 @@ class Session:
         return self.mode is not Mode.DICTATE
 
     @property
+    def may_be_typed_now(self) -> bool:
+        return bool(self.untyped) and not self.errors and not self.for_assistant
+
+    @property
     def text(self) -> str:
         return " ".join(filter(None, self.texts))
 
