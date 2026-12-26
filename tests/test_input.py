@@ -133,7 +133,7 @@ class Layouts(InTemporaryFolder):
     def setUp(self):
         super().setUp()
         self.kde: dict[str, object] = {}
-        self.replace(layout, "_ask_kde", lambda method, otherwise: self.kde.get(method, otherwise))
+        self.replace(layout, "_ask_kde", lambda method, _kind, otherwise: self.kde.get(method, otherwise))
         folders = {"XDG_CONFIG_HOME": str(self.folder), "XDG_CONFIG_DIRS": str(self.folder / "shared")}
         environment = mock.patch.dict(os.environ, folders)
         environment.start()
@@ -208,11 +208,15 @@ class LayoutsOverDBus(InTemporaryFolder):
         return process.stdout.readline().strip()
 
     def test_asked_from_a_thread_of_a_program_without_qt_application(self):
-        self.environment = {**os.environ, "XDG_CONFIG_HOME": str(self.folder), "XDG_CONFIG_DIRS": ""}
+        self.environment = {
+            **os.environ,
+            "XDG_CONFIG_HOME": str(self.folder),
+            "XDG_CONFIG_DIRS": str(self.folder / "shared"),
+        }
         address = self.start("dbus-daemon", "--session", "--nofork", "--print-address")
         self.environment["DBUS_SESSION_BUS_ADDRESS"] = address
         self.assertEqual(
-            self.start(sys.executable, "-m", "tests.fake_keyboard", '["us", "pl"]', "1", "[]"), "ready"
+            self.start(sys.executable, "-m", "tests.fake_keyboard", '["us", "pl"]', "1"), "ready"
         )
         asking = (
             "import threading; from skylark.input import layout; "

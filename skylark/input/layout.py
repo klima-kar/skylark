@@ -45,21 +45,20 @@ def keys(layout: str, variant: str = "") -> Keys:
 
 
 def _from_kde() -> tuple[str, str] | None:
-    listed = [name for name, *_ in _ask_kde("getLayoutsList", []) if re.fullmatch(r"\w+", name)]
+    listed = [name for name, *_ in _ask_kde("getLayoutsList", "a(s", []) if re.fullmatch(r"\w+", name)]
     if not listed:
         return None
-    index = min(_ask_kde("getLayout", 0), len(listed) - 1)
+    index = min(_ask_kde("getLayout", "u", 0), len(listed) - 1)
     variants = _variants()
     return listed[index], variants[index].strip() if index < len(variants) else ""
 
 
-def _ask_kde(method: str, otherwise: Any) -> Any:
+def _ask_kde(method: str, kind_of_answer: str, otherwise: Any) -> Any:
     from PyQt6.QtDBus import QDBusConnection, QDBusMessage
 
     message = QDBusMessage.createMethodCall("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", method)
     reply = QDBusConnection.sessionBus().call(message, timeout=_KDE_TIMEOUT_MS)
-    answers = reply.arguments() if reply.type() == QDBusMessage.MessageType.ReplyMessage else []
-    return answers[0] if answers else otherwise
+    return reply.arguments()[0] if reply.signature().startswith(kind_of_answer) else otherwise
 
 
 def _variants() -> list[str]:
