@@ -2,6 +2,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from random import Random
 from types import SimpleNamespace
 from unittest import mock
 
@@ -13,6 +14,7 @@ from skylark.config import Config
 from skylark.desktop import confirmation, safety, targets, windows
 from skylark.desktop.confirmation import Confirmation, yes_or_no
 from skylark.desktop.errors import DeskError, Refused
+from skylark.desktop.geometry import center, contains
 from skylark.desktop.hands import Hands
 from tests.fake_desktop import LEFT, control, screens, window
 from tests.temporary import InTemporaryFolder
@@ -227,6 +229,28 @@ class HandsAtWork(InTemporaryFolder):
     def test_a_link_and_the_picture_in_it_are_one(self):
         self.controls = [control("Home", "link", w=100, h=100), control("Home", "icon", x=10, y=10)]
         self.assertEqual(self.hands.list_controls()["total"], 1)
+
+    def test_repeats_are_the_namesakes_in_the_same_place(self):
+        random = Random(1)
+        controls = [
+            control(
+                random.choice(("", "Save", "save")),
+                x=random.randrange(200),
+                y=random.randrange(100),
+                w=random.randrange(60),
+                h=random.randrange(30),
+            )
+            for _ in range(500)
+        ]
+        kept = []
+        for one in controls:
+            if not any(
+                one["name"] == other["name"]
+                and (contains(one, *center(other)) or contains(other, *center(one)))
+                for other in kept
+            ):
+                kept.append(one)
+        self.assertEqual(targets.without_repeats(controls), kept)
 
     def test_several_that_match(self):
         self.controls = [control("Edit", x=0), control("Edit", x=300), control("Edit", x=600, disabled=True)]
