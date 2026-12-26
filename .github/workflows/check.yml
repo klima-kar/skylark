@@ -16,10 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     container: registry.fedoraproject.org/fedora:45
     steps:
-      - run: dnf install -y git python3
+      - run: dnf install -y --setopt=install_weak_deps=False git python3
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - run: dnf install -y $(python3 -c "from skylark.setup.packages import FEDORA; print(*FEDORA)")
+      - run: dnf install -y --setopt=install_weak_deps=False $(python3 -c "from skylark.setup.packages import FEDORA; print(*FEDORA)")
       - run: python3 -m unittest discover -s tests -t .
