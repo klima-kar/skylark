@@ -172,8 +172,10 @@ class Dictation(QObject):
     def _take_phrase(self, session: Session, audio: np.ndarray, draft: Draft | None) -> bool:
         if not session.texts:
             self._notice_late_modifier(session)
-        if self._would_type_commands(session) or not self._transcribes_while_recording():
+        if not self._transcribes_while_recording():
             return False
+        if self._would_type_commands(session):
+            session.types_at_the_end = True
         self._transcriber.submit(audio, session, draft=draft)
         return True
 

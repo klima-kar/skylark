@@ -50,6 +50,8 @@ class Session:
     errors: list[str] = field(default_factory=list)
     dropped: list[str] = field(default_factory=list)
     answered_a_question: bool = False
+    types_at_the_end: bool = False
+    untyped: list[str] = field(default_factory=list)
     screen: ScreenAtCommand | None = None
 
     @property
