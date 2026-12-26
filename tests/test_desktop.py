@@ -174,6 +174,48 @@ class WindowsAndApplications(InTemporaryFolder):
                 self.assertEqual(found[0].name, "Kalkulator")
                 self.assertEqual(applications.find_apps("kalkulator", "pl")[0][1].id, "calc")
 
+    def test_applications_that_change_are_read_again(self):
+        own, system = self.folder / "own/applications", self.folder / "system/applications"
+        own.mkdir(parents=True)
+        system.mkdir(parents=True)
+        self.replace(applications, "_remembered", {})
+        folders = {"XDG_DATA_HOME": str(own.parent), "XDG_DATA_DIRS": str(system.parent)}
+        self.enterContext(mock.patch.dict(os.environ, folders))
+
+        def write(path: Path, name: str, more: str = "") -> Path:
+            path.write_text(f"[Desktop Entry]\nType=Application\nName={name}\n{more}")
+            os.utime(path, (0, 0))
+            return path
+
+        def found() -> list[str]:
+            remembering = applications.find_apps("quokka")
+            with mock.patch.object(applications, "_remembered", {}):
+                self.assertEqual(remembering, applications.find_apps("quokka"))
+            return sorted(app.name for _, app in remembering)
+
+        write(system / "notes.desktop", "Quokka one")
+        self.assertEqual(found(), ["Quokka one"])
+        added = write(system / "paint.desktop", "Quokka two")
+        self.assertEqual(found(), ["Quokka one", "Quokka two"])
+        write(added, "Quokka new")
+        self.assertEqual(found(), ["Quokka new", "Quokka one"])
+        added.unlink()
+        self.assertEqual(found(), ["Quokka one"])
+        hiding = write(own / "notes.desktop", "Quokka own", "Hidden=true\n")
+        self.assertEqual(found(), [])
+        hiding.write_text("broken")
+        self.assertEqual(found(), ["Quokka one"])
+        hiding.unlink()
+        hiding.symlink_to(write(self.folder / "old", "Quokka old"))
+        self.assertEqual(found(), ["Quokka old"])
+        (self.folder / "link").symlink_to(write(self.folder / "new", "Quokka now"))
+        (self.folder / "link").replace(hiding)
+        self.assertEqual(found(), ["Quokka now"])
+        (self.folder / "new").chmod(0)
+        found()
+        (self.folder / "new").unlink()
+        self.assertEqual(found(), ["Quokka one"])
+
 
 class Buttons(InTemporaryFolder):
     def controls(self, server: str) -> accessibility.Controls:
