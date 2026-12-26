@@ -1,7 +1,8 @@
 import re
 import unicodedata
 from difflib import SequenceMatcher
-from itertools import takewhile
+from functools import lru_cache
+from itertools import repeat, takewhile
 
 _EXACT, _NEARLY, _INFLECTED, _SIMILAR = 1.0, 0.85, 0.65, 0.6
 _COMMON_START, _LONGEST_SAID_ENDING, _LONGEST_OWN_ENDING = 4, 3, 2
@@ -17,22 +18,27 @@ def words(text: str) -> list[str]:
 
 
 class Text:
-    __slots__ = ("joined", "words")
+    __slots__ = ("joined", "spaced")
 
     def __init__(self, text: str) -> None:
-        self.words = words(text)
-        self.joined = "".join(self.words)
+        own = words(text)
+        self.joined = "".join(own)
+        self.spaced = f" {' '.join(own)} "
+
+    @property
+    def words(self) -> list[str]:
+        return self.spaced.split()
 
 
-def score(query: str, text: str | Text, fuzzy: bool = True) -> float:
-    said = words(query)
+def score(query: str | Text, text: str | Text, fuzzy: bool = True) -> float:
+    query = query if isinstance(query, Text) else Text(query)
     text = text if isinstance(text, Text) else Text(text)
-    if not said or not text.words:
+    said, joined = query.words, query.joined
+    if not said or not text.joined:
         return 0.0
-    joined = "".join(said)
-    if len(joined) >= 4 and joined in text.words:
+    if len(joined) >= 4 and f" {joined} " in text.spaced:
         return _EXACT
-    if fuzzy and len(joined) >= 7 and SequenceMatcher(None, joined, text.joined).ratio() >= 0.85:
+    if fuzzy and len(joined) >= 7 and _alike(joined, text.joined, 0.85):
         return _NEARLY
     return sum(_word_score(word, text, fuzzy) for word in said) / len(said)
 
@@ -52,25 +58,34 @@ def same_name(said: str, name: str) -> bool:
 
 
 def _word_score(word: str, text: Text, fuzzy: bool) -> float:
-    if word in text.words:
+    if f" {word} " in text.spaced:
         return _EXACT
     if len(word) < 2:
         return 0.0
-    if any(own.startswith(word) for own in text.words):
+    if f" {word}" in text.spaced:
         return _NEARLY
-    if len(word) >= 5 and any(own.startswith(word[:-2]) for own in text.words):
+    if len(word) >= 5 and f" {word[:-2]}" in text.spaced:
         return _INFLECTED
-    if len(word) >= 3 and any(word in own for own in text.words):
+    if len(word) >= 3 and word in text.spaced:
         return _SIMILAR
     if len(word) >= 7 and word in text.joined:
         return _NEARLY
-    if fuzzy and len(word) >= 5 and any(_misspelled(word, own) for own in text.words):
+    if fuzzy and len(word) >= 5 and any(map(_misspelled, repeat(word), text.words)):
         return _SIMILAR
     return 0.0
 
 
+@lru_cache(maxsize=4096)
 def _misspelled(word: str, own: str) -> bool:
-    return abs(len(own) - len(word)) <= 2 and SequenceMatcher(None, word, own).ratio() >= 0.8
+    return abs(len(own) - len(word)) <= 2 and _alike(word, own, 0.8)
+
+
+def _alike(said: str, own: str, least: float) -> bool:
+    shared = min(len(said) - len(set(said) - set(own)), len(own) - len(set(own) - set(said)))
+    if 2 * shared / (len(said) + len(own)) < least:
+        return False
+    matcher = SequenceMatcher(None, said, own)
+    return matcher.quick_ratio() >= least and matcher.ratio() >= least
 
 
 def _phonetic(word: str) -> str:
