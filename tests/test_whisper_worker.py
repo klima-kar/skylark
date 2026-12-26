@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from skylark.speech import whisper_worker
 
@@ -35,6 +36,16 @@ class Sifting(unittest.TestCase):
         )
         self.assertEqual(transcriber._prompt("before", assistant=False), "Style. Claude Code. before")
         self.assertEqual(transcriber._prompt("", assistant=True), "Style. open, Claude Code.")
+
+    def test_only_the_gpu_is_warmed_up_with_a_whole_pass(self) -> None:
+        for device, passes in (("cpu", 0), ("cuda", 1)):
+            transcriber = object.__new__(whisper_worker.Transcriber)
+            transcriber.arguments, transcriber.language = SimpleNamespace(device=device), "en"
+            transcriber.model = mock.Mock()
+            transcriber.model.transcribe.return_value = ([], None)
+            with self.subTest(device), mock.patch.object(whisper_worker, "speech_only"):
+                transcriber._warm_up()
+                self.assertEqual(transcriber.model.transcribe.call_count, passes)
 
 
 if __name__ == "__main__":

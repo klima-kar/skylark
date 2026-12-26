@@ -62,6 +62,8 @@ class Transcriber:
     def _warm_up(self) -> None:
         silence = np.zeros(SAMPLING_RATE // 2, dtype=np.float32)
         speech_only(silence)
+        if self.arguments.device == "cpu":
+            return
         segments, _ = self.model.transcribe(silence, language=self.language or "en", beam_size=1)
         list(segments)
 
