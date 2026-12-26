@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     container: registry.fedoraproject.org/fedora:45
     steps:
-      - run: dnf install -y --setopt=install_weak_deps=False git python3
+      - run: dnf install -y --setopt=install_weak_deps=False git python3 dbus-daemon
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
