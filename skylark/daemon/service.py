@@ -198,7 +198,8 @@ class Daemon:
 
     def _on_finished(self, session: Session) -> None:
         self._history.record(session)
-        if session.errors and not session.text:
+        nobody_saw_the_gap = session.types_at_the_end or not session.text
+        if session.errors and nobody_saw_the_gap:
             self._show_failure(session.errors[-1])
         elif not session.text:
             self._feedback.chimes.play("cancel")

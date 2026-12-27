@@ -6,6 +6,7 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -19,6 +20,7 @@ from skylark.daemon.overview import Overview
 from skylark.daemon.service import survive_errors_in_qt_slots
 from skylark.daemon.session import Mode
 from skylark.daemon.transcription import Stage
+from skylark.speech.backend import WorkerError
 from skylark.speech.recorder import RATE
 from tests.running_daemon import READY, FakeBackend, FakeSpeaker, RunningDaemon, wait_until
 from tests.temporary import InTemporaryFolder
@@ -100,6 +102,79 @@ class Dictating(RunningDaemon):
         self.assertSoon(self.history)
         self.assertEqual(self.typer.typed, ["By keys. "])
 
+    def test_with_a_held_shortcut_phrases_are_recognized_at_once_and_typed_at_the_end(self):
+        self.hold_the_shortcut_and_say("First.", "Second.")
+        self.assertEqual(self.typer.typed, [])
+        self.backend.hears = "Third."
+        self.shortcuts.released.emit("dictate")
+        self.assertSoon(self.history)
+        self.assertEqual(self.typer.typed, ["First. Second. Third. "])
+        self.assertEqual(
+            (self.history()[0]["text"], self.history()[0]["phrases"]), ("First. Second. Third.", 3)
+        )
+
+    def test_with_a_held_shortcut_silence_at_the_end_loses_nothing(self):
+        self.hold_the_shortcut_and_say("First.")
+        self.backend.hears = ""
+        self.shortcuts.released.emit("dictate")
+        self.assertSoon(self.history)
+        self.assertEqual((self.typer.typed, "error" in self.sounds.played), (["First. "], False))
+
+    def test_with_a_held_shortcut_a_part_neither_answers_nor_is_typed(self):
+        self.desk.confirm_pending = True
+        self.hold_the_shortcut_and_say("Yes,")
+        self.backend.crash = WorkerError("the engine has stopped")
+        with self.assertLogs("skylark", "ERROR"):
+            self.shortcuts.released.emit("dictate")
+            self.assertSoon(lambda: "error" in self.sounds.played)
+        self.assertEqual((self.desk.answers, self.typer.typed), ([], []))
+        self.assertEqual(self.history()[0]["text"], "Yes,")
+
+    def test_a_dictation_that_turns_into_a_command_is_not_typed(self):
+        self.modifiers.keys, self.modifiers.liftable = {"alt"}, False
+        self.backend.hears = "Open the mail."
+        self.ask(cmd="press")
+        self.assertSoon(lambda: self.microphone.on_phrase)
+        self.assertTrue(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32), None))
+        self.assertSoon(lambda: not self.ask(cmd="status")["pending"])
+        self.modifiers.keys = {"ctrl"}
+        self.ask(cmd="release")
+        self.modifiers.keys = set()
+        self.assertSoon(lambda: self.threads.started)
+        self.assertEqual(self.typer.typed, [])
+
+    def test_with_a_held_shortcut_a_failure_to_type_is_heard(self):
+        self.hold_the_shortcut_and_say("First.")
+        self.replace(self.typer, "type", mock.Mock(side_effect=OSError("no keyboard")))
+        with self.assertLogs("skylark", "ERROR"):
+            self.shortcuts.released.emit("dictate")
+            self.assertSoon(lambda: "error" in self.sounds.played)
+        self.assertSoon(self.history)
+        self.assertEqual(self.history()[0]["text"], "First. First.")
+
+    def test_with_a_held_shortcut_the_whole_dictation_answers_a_question(self):
+        self.desk.confirm_pending = True
+        self.hold_the_shortcut_and_say("Yes,")
+        self.assertEqual(self.desk.answers, [])
+        self.backend.hears = "do it."
+        self.shortcuts.released.emit("dictate")
+        self.assertSoon(self.history)
+        self.assertEqual((self.desk.answers, self.typer.typed), (["Yes, do it."], []))
+
+    def test_a_cancelled_shortcut_types_no_phrase(self):
+        self.hold_the_shortcut_and_say("First.")
+        self.ask(cmd="cancel")
+        self.speak("Later.")
+        self.assertSoon(self.history)
+        self.assertEqual(self.typer.typed, ["Later. "])
+
+    def hold_the_shortcut_and_say(self, *phrases: str) -> None:
+        self.shortcuts.pressed.emit("dictate")
+        for phrase in phrases:
+            self.backend.hears = phrase
+            self.assertTrue(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32), None))
+            self.assertSoon(lambda: not self.ask(cmd="status")["pending"])
+
     def test_a_cancelled_recording_types_nothing(self):
         self.ask(cmd="press")
         self.ask(cmd="cancel")
@@ -178,12 +253,12 @@ class TheButtonByDefault(RunningDaemon):
         self.backend.hears = "Hello."
         self.ask(cmd="press")
         self.assertSoon(lambda: self.microphone.on_phrase)
-        self.assertFalse(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32), None))
+        self.assertTrue(self.microphone.on_phrase(np.zeros(RATE, dtype=np.float32), None))
         self.ask(cmd="release")
-        self.assertSoon(lambda: self.backend.for_assistant)
+        self.assertSoon(lambda: len(self.backend.for_assistant) == 2)
         self.assertEqual(self.typer.typed, [])
         self.modifiers.keys = set()
-        self.assertSoon(lambda: self.typer.typed == ["Hello. "])
+        self.assertSoon(lambda: self.typer.typed == ["Hello. Hello. "])
         self.assertEqual(self.threads.started, [])
 
     def test_ctrl_pressed_a_moment_after_the_button_still_counts(self):

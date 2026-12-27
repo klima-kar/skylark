@@ -3,7 +3,8 @@ import os
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import count
@@ -139,18 +140,25 @@ class Transcriber(QObject):
             self._drafting = False
 
     def _process(self, job: _Job) -> None:
-        try:
+        with self._noting_errors(job.session):
             self._enter(Stage.TRANSCRIBING)
             if job.audio.size >= RATE * SHORTEST_CLIP_SECONDS:
                 self._use(self._recognize(job), job)
+        if job.final and job.session.may_be_typed_now:
+            with self._noting_errors(job.session):
+                self._type_or_answer(" ".join(job.session.untyped), job.session)
+        self.stage = Stage.IDLE
+        self._count(-1)
+
+    @contextmanager
+    def _noting_errors(self, session: Session) -> Iterator[None]:
+        try:
+            yield
         except WorkerError as error:
-            job.session.errors.append(str(error))
+            session.errors.append(str(error))
         except Exception as error:
             log.exception("job failed")
-            job.session.errors.append(f"{type(error).__name__}: {error}")
-        finally:
-            self.stage = Stage.IDLE
-            self._count(-1)
+            session.errors.append(f"{type(error).__name__}: {error}")
 
     def _recognize(self, job: _Job) -> str:
         session, draft = job.session, job.draft
@@ -178,14 +186,20 @@ class Transcriber(QObject):
             session.texts.append(text)
             if not job.final:
                 self._hud.show(session.text, kind=f"listen_{session.mode}", live=True)
-        elif session.answered_a_question or self._questions.answer(text):
+        elif session.types_at_the_end:
+            session.untyped.append(text)
+            session.texts.append(text)
+        else:
+            self._type_or_answer(text, session)
+            session.texts.append(text)
+
+    def _type_or_answer(self, text: str, session: Session) -> None:
+        if session.answered_a_question or self._questions.answer(text):
             log.info("dictation answered a confirmation: %s", text)
             session.answered_a_question = True
-            session.texts.append(text)
         else:
             self._enter(Stage.TYPING)
             self._output.type(text, after_shortcut=session.by_shortcut)
-            session.texts.append(text)
 
     def _finish(self, session: Session) -> None:
         session.finish()

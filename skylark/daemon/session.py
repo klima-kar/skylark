@@ -50,11 +50,17 @@ class Session:
     errors: list[str] = field(default_factory=list)
     dropped: list[str] = field(default_factory=list)
     answered_a_question: bool = False
+    types_at_the_end: bool = False
+    untyped: list[str] = field(default_factory=list)
     screen: ScreenAtCommand | None = None
 
     @property
     def for_assistant(self) -> bool:
         return self.mode is not Mode.DICTATE
+
+    @property
+    def may_be_typed_now(self) -> bool:
+        return bool(self.untyped) and not self.errors and not self.for_assistant
 
     @property
     def text(self) -> str:
