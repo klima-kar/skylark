@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from skylark.desktop.accessibility import Control
 from skylark.desktop.errors import Refused
 from skylark.desktop.geometry import center, contains
@@ -63,8 +65,11 @@ def of_kind(controls: list[Control], role: str | None) -> list[Control]:
 
 def without_repeats(controls: list[Control]) -> list[Control]:
     distinct: list[Control] = []
+    namesakes: defaultdict[str, list[Control]] = defaultdict(list)
     for control in controls:
-        if not any(_same_thing(control, other) for other in distinct):
+        others = namesakes[control["name"]]
+        if not any(_in_the_same_place(control, other) for other in others):
+            others.append(control)
             distinct.append(control)
     return distinct
 
@@ -86,9 +91,7 @@ def _is_field(control: Control) -> bool:
     return bool(control.get("edit")) or control["role"] == "combo box"
 
 
-def _same_thing(one: Control, other: Control) -> bool:
-    if one["name"] != other["name"]:
-        return False
+def _in_the_same_place(one: Control, other: Control) -> bool:
     return contains(one, *center(other)) or contains(other, *center(one))
 
 
