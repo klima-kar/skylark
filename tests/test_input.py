@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -129,6 +130,17 @@ class SolaarButton(InTemporaryFolder):
 
 
 class Layouts(InTemporaryFolder):
+    def setUp(self):
+        super().setUp()
+        self.kde: dict[str, object] = {}
+        self.replace(layout, "_ask_kde", lambda method, _kind, otherwise: self.kde.get(method, otherwise))
+        folders = {"XDG_CONFIG_HOME": str(self.folder), "XDG_CONFIG_DIRS": str(self.folder / "shared")}
+        environment = mock.patch.dict(os.environ, folders)
+        environment.start()
+        self.addCleanup(environment.stop)
+        layout._ask_kreadconfig.cache_clear()
+        self.addCleanup(layout._ask_kreadconfig.cache_clear)
+
     def answers(self, *outputs: tuple[str, str]) -> None:
         def run(command: list[str], **_options: object) -> SimpleNamespace:
             said = next((output for part, output in outputs if part in " ".join(command)), None)
@@ -148,12 +160,34 @@ class Layouts(InTemporaryFolder):
         self.assertNotEqual(layout.keys("de")["z"], layout.keys("us")["z"])
 
     def test_the_layout_in_use_in_kde(self):
-        self.answers(
-            ("getLayoutsList", "([('us', '', 'English'), ('pl', '', 'Polish')],)"),
-            ("getLayout", "(uint32 1,)"),
-            ("kreadconfig6", ",dvorak\n"),
-        )
+        self.kde = {"getLayoutsList": [("us", "", "English"), ("pl", "", "Polish")], "getLayout": 1}
+        self.answers(("kreadconfig6", ",dvorak\n"))
         self.assertEqual(layout.current(), ("pl", "dvorak"))
+        self.kde["getLayout"] = 0
+        self.assertEqual(layout.current(), ("us", ""))
+
+    def test_the_variants_are_read_again_after_a_change(self):
+        self.kde = {"getLayoutsList": [("pl", "", "Polish")]}
+        self.answers()
+        self.assertEqual(layout.current(), ("pl", ""))
+        self.answers(("kreadconfig6", "phonetic"))
+        self.assertEqual(layout.current(), ("pl", "phonetic"))
+        for folder, variant in (("shared", "legacy"), (".", "dvorak"), (".", "nodeadkeys")):
+            written = self.folder / folder / "kxkbrc"
+            written.parent.mkdir(exist_ok=True)
+            written.write_text(variant)
+            self.answers(("kreadconfig6", variant))
+            self.assertEqual(layout.current(), ("pl", variant))
+
+    def test_a_relative_folder_of_settings_is_ignored_as_kde_does(self):
+        self.kde = {"getLayoutsList": [("pl", "", "Polish")]}
+        written = self.folder / ".config/kxkbrc"
+        written.parent.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative", "HOME": str(self.folder)}):
+            for variant in ("dvorak", "legacy"):
+                written.write_text(variant)
+                self.answers(("kreadconfig6", variant))
+                self.assertEqual(layout.current(), ("pl", variant))
 
     def test_the_layout_of_the_system_without_kde(self):
         self.answers(("localectl", "  X11 Layout: de,us\n  X11 Variant: nodeadkeys,\n"))
@@ -162,6 +196,43 @@ class Layouts(InTemporaryFolder):
     def test_nobody_knows_the_layout(self):
         self.answers()
         self.assertEqual(layout.current(), ("us", ""))
+
+
+@unittest.skipUnless(shutil.which("dbus-daemon"), "no dbus-daemon")
+class LayoutsOverDBus(InTemporaryFolder):
+    def start(self, *command: str) -> str:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=self.environment)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        return process.stdout.readline().strip()
+
+    def setUp(self):
+        super().setUp()
+        self.environment = {
+            **os.environ,
+            "XDG_CONFIG_HOME": str(self.folder),
+            "XDG_CONFIG_DIRS": str(self.folder / "shared"),
+        }
+        self.environment["DBUS_SESSION_BUS_ADDRESS"] = self.start(
+            "dbus-daemon", "--session", "--nofork", "--print-address"
+        )
+
+    def test_asked_from_a_thread_of_a_program_without_qt_application(self):
+        keyboard = (sys.executable, "-m", "tests.fake_keyboard", '["us", "pl"]', "1")
+        self.assertEqual(self.start(*keyboard), "ready")
+        self.assertEqual(self.asked("layout._from_kde()"), "('pl', '')")
+
+    def test_an_error_is_no_answer(self):
+        self.assertEqual(self.asked("layout._from_kde()"), "None")
+
+    def asked(self, question: str) -> str:
+        program = (
+            "import threading; from skylark.input import layout; "
+            f"thread = threading.Thread(target=lambda: print({question})); "
+            "thread.start(); thread.join()"
+        )
+        return self.start(sys.executable, "-c", program)
 
 
 class Typing(InTemporaryFolder):
