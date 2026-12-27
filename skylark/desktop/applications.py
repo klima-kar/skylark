@@ -7,9 +7,10 @@ from configparser import Error as InvalidIni
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import Self
 
 from skylark import languages
-from skylark.matching import score
+from skylark.matching import Text, score
 
 POOR_MATCH = 0.6
 SHORTER_NAME_BONUS = 0.002
@@ -25,8 +26,26 @@ class App:
     wm_class: str
 
 
+@dataclass(frozen=True, slots=True)
+class _Searchable:
+    app: App
+    names: Text
+    id: Text
+    keywords: Text
+
+    @classmethod
+    def of(cls, app: App) -> Self:
+        return cls(app, Text(app.names), Text(app.id), Text(app.keywords))
+
+
+_Version = tuple[int, int, int, int]
+_Remembered = dict[tuple[str, Path, _Version], _Searchable | None]
+
+_remembered: dict[tuple[str, ...], _Remembered] = {}
+
+
 def find_apps(query: str, *codes: str) -> list[tuple[float, App]]:
-    rated = [(_likeness(query, app), app) for app in _installed(codes)]
+    rated = [(_likeness(query, each), each.app) for each in _installed(codes)]
     good = [
         (rating - SHORTER_NAME_BONUS * min(len(app.name), LONGEST_COMPARED_NAME), app)
         for rating, app in rated
@@ -55,16 +74,34 @@ def outside_this_service() -> list[str]:
     return ["systemd-run", "--user", "--collect", "--quiet", "--slice=app.slice", "--"]
 
 
-def _likeness(query: str, app: App) -> float:
-    return max(score(query, app.names), 0.95 * score(query, app.id), 0.7 * score(query, app.keywords))
+def _likeness(query: str, known: _Searchable) -> float:
+    return max(score(query, known.names), 0.95 * score(query, known.id), 0.7 * score(query, known.keywords))
 
 
-def _installed(codes: tuple[str, ...]) -> list[App]:
-    found: dict[str, App | None] = {}
+def _installed(codes: tuple[str, ...]) -> list[_Searchable]:
+    before, now = _remembered.get(codes, {}), {}
+    found: dict[str, _Searchable | None] = {}
     for app_id, path in _desktop_files():
-        if app_id not in found and (entry := _entry(path)) is not None:
-            found[app_id] = _app(app_id, entry, codes) if _in_menus(entry) else None
-    return [app for app in found.values() if app]
+        if app_id in found or (version := _version(path)) is None:
+            continue
+        key = (app_id, path, version)
+        if key in before:
+            now[key] = before[key]
+        elif (entry := _entry(path)) is not None:
+            now[key] = _Searchable.of(_app(app_id, entry, codes)) if _in_menus(entry) else None
+        else:
+            continue
+        found[app_id] = now[key]
+    _remembered[codes] = now
+    return [known for known in found.values() if known]
+
+
+def _version(path: Path) -> _Version | None:
+    try:
+        status = path.stat()
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size, status.st_ino, status.st_ctime_ns
 
 
 def _desktop_files() -> Iterator[tuple[str, Path]]:
