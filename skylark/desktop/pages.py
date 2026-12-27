@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from skylark.background import in_background
 from skylark.desktop.profiles import Page, Profile, every_profile
-from skylark.matching import Text, fold, score, words
+from skylark.matching import Text, fold, score
 
 log = logging.getLogger("skylark.pages")
 
@@ -66,7 +66,7 @@ class KnownPage:
         same_words = (page.title, page.bookmark) == (self.page.title, self.page.bookmark)
         return replace(self, page=page) if same_words else self.of(page, self.browser)
 
-    def likeness(self, query: str, fuzzy: bool) -> float:
+    def likeness(self, query: Text, fuzzy: bool) -> float:
         return max(
             score(query, self.names, fuzzy),
             score(query, self.host_words, fuzzy),
@@ -125,7 +125,8 @@ class Pages:
             }
 
     def _matching(self, query: str) -> list[tuple[float, KnownPage]]:
-        beginnings = [word[: max(3, len(word) - 2)] for word in words(query)]
+        said = Text(query)
+        beginnings = [word[: max(3, len(word) - 2)] for word in said.words]
         if not beginnings:
             return []
         pages = self.all()
@@ -133,9 +134,7 @@ class Pages:
         candidates = [
             known for known in pages if sum(part in known.everything.joined for part in beginnings) >= enough
         ]
-        found = _rated(query, candidates, fuzzy=False) or _rated(
-            query, filter(_is_familiar, pages), fuzzy=True
-        )
+        found = _rated(said, candidates, fuzzy=False) or _rated(said, filter(_is_familiar, pages), fuzzy=True)
         best = max((likeness for likeness, _ in found), default=0)
         return [match for match in found if match[0] >= SHARE_OF_THE_BEST_SCORE * best]
 
@@ -172,7 +171,7 @@ def _known(profile: Profile, earlier: list[KnownPage]) -> list[KnownPage]:
     ]
 
 
-def _rated(query: str, pages: Iterable[KnownPage], fuzzy: bool) -> list[tuple[float, KnownPage]]:
+def _rated(query: Text, pages: Iterable[KnownPage], fuzzy: bool) -> list[tuple[float, KnownPage]]:
     rated = ((known.likeness(query, fuzzy), known) for known in pages)
     return [match for match in rated if match[0] >= POOR_MATCH]
 
