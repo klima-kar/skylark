@@ -10,8 +10,8 @@ from unittest import mock
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter
+from PyQt6.QtCore import QRect, QRectF, Qt
+from PyQt6.QtGui import QColor, QImage, QPainter, QRegion
 from PyQt6.QtWidgets import QApplication
 
 from skylark import icons
@@ -21,6 +21,7 @@ from skylark.desktop.overlay.catalog import ITEM_TYPES, create_items
 from skylark.desktop.overlay.fields import RequestError
 from skylark.desktop.overlay.geometry import Screens, grown
 from skylark.desktop.overlay.scene import FADE_IN_SECONDS, FADE_OUT_SECONDS, Group, Scene
+from skylark.desktop.overlay.window import OverlayWindow
 
 application = QApplication.instance() or QApplication(["tests"])
 
@@ -70,12 +71,12 @@ def scene_of(*groups: Group) -> Scene:
     return scene
 
 
-def picture(scene: Scene, now: float, screen: QRectF = LEFT) -> QImage:
+def picture(scene: Scene, now: float, screen: QRectF = LEFT, dirty: QRegion | None = None) -> QImage:
     image = QImage(int(screen.width()), int(screen.height()), QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
     painter.translate(-screen.topLeft())
-    scene.paint(painter, screen, now)
+    scene.paint(painter, screen, now, QRegion(screen.toRect()) if dirty is None else dirty)
     painter.end()
     return image
 
@@ -121,6 +122,42 @@ class Items(unittest.TestCase):
     def test_status_goes_to_the_named_screen_or_the_first(self):
         self.assertTrue(RIGHT.contains(group("status", screen="right").bounds))
         self.assertTrue(LEFT.contains(group("status", screen="unplugged").bounds))
+
+
+class PartialRepaint(unittest.TestCase):
+    def test_painting_area_by_area_gives_the_full_picture(self):
+        for kind in VALID:
+            with self.subTest(kind):
+                under_the_pill = group("box", number=2, x=350, y=30)
+                scene = scene_of(group(kind), under_the_pill, group("status", number=3))
+                image = QImage(BLANK)
+                painter = QPainter(image)
+                for x in range(0, 800, 40):
+                    for y in range(0, 600, 40):
+                        area = QRect(x, y, 40, 40)
+                        painter.setClipRect(area)
+                        scene.paint(painter, LEFT, 1, QRegion(area))
+                painter.end()
+                self.assertEqual(image, picture(scene, 1))
+
+    def test_items_away_from_the_area_are_left_out(self):
+        scene = scene_of(group("box"), group("cursor", number=2))
+        self.assertEqual(picture(scene, 1, dirty=QRegion(700, 500, 50, 50)), BLANK)
+
+    def test_highlight_dims_a_screen_that_grew_since_it_was_shown(self):
+        grown_screen = QRectF(0, 0, 900, 600)
+        image = picture(scene_of(group("highlight")), 1, grown_screen, QRegion(850, 500, 20, 20))
+        self.assertEqual(image.pixelColor(860, 510).alpha(), 115)
+
+    def test_a_window_reports_the_area_where_its_screen_is(self):
+        areas = []
+        window = OverlayWindow(application.primaryScreen(), lambda *arguments: areas.append(arguments[3]))
+        self.addCleanup(window.deleteLater)
+        window.appear()
+        application.processEvents()
+        window.area = QRectF(800, 100, 640, 480)
+        window.repaint(10, 20, 30, 40)
+        self.assertEqual(areas[-1], QRegion(810, 120, 30, 40))
 
 
 class Fading(unittest.TestCase):

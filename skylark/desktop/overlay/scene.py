@@ -1,13 +1,14 @@
 from PyQt6.QtCore import QRectF
-from PyQt6.QtGui import QPainter
+from PyQt6.QtGui import QPainter, QRegion
 
-from skylark.desktop.overlay.geometry import united
+from skylark.desktop.overlay.geometry import grown, united
 from skylark.desktop.overlay.item import Item
 from skylark.desktop.overlay.markers import Highlight
 from skylark.desktop.overlay.protocol import HUD_TAG
 
 FADE_IN_SECONDS = 0.15
 FADE_OUT_SECONDS = 0.30
+PAINTED_PAST_BOUNDS = 2
 
 
 class Group:
@@ -92,14 +93,16 @@ class Scene:
         changed = [area for group in self._groups for area in group.changed_areas(now)]
         return [group.bounds for group in gone] + changed
 
-    def paint(self, painter: QPainter, screen: QRectF, now: float) -> None:
+    def paint(self, painter: QPainter, screen: QRectF, now: float, dirty: QRegion) -> None:
         groups = [group for group in self._shown_groups() if group.bounds.intersects(screen)]
         highlight = self._newest_highlight()
         for group in groups:
             if highlight in group.items:
                 _paint(painter, group, [highlight], screen, now)
         for group in groups:
-            others = [item for item in group.items if not isinstance(item, Highlight)]
+            others = [
+                item for item in group.items if not isinstance(item, Highlight) and _reaches(item, dirty)
+            ]
             _paint(painter, group, others, screen, now)
 
     def _shown_groups(self) -> list[Group]:
@@ -118,6 +121,10 @@ def _paint(painter: QPainter, group: Group, items: list[Item], screen: QRectF, n
             painter.save()
             item.paint(painter, screen, now - group.shown_at)
             painter.restore()
+
+
+def _reaches(item: Item, dirty: QRegion) -> bool:
+    return dirty.intersects(grown(item.bounds, PAINTED_PAST_BOUNDS).toAlignedRect())
 
 
 def _ease(progress: float) -> float:
