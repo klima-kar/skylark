@@ -12,8 +12,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
 from PyQt6.QtCore import QTimer
+from PyQt6.QtGui import QColor, QIcon, QPalette
+from PyQt6.QtWidgets import QSystemTrayIcon
 
-from skylark import config, i18n, languages, paths
+from skylark import config, i18n, icons, languages, paths
 from skylark.assistant import t3
 from skylark.daemon import threads, transcription
 from skylark.daemon.overview import Overview
@@ -22,7 +24,7 @@ from skylark.daemon.session import Mode
 from skylark.daemon.transcription import Stage
 from skylark.speech.backend import WorkerError
 from skylark.speech.recorder import RATE
-from tests.running_daemon import READY, FakeBackend, FakeSpeaker, RunningDaemon, wait_until
+from tests.running_daemon import APPLICATION, READY, FakeBackend, FakeSpeaker, RunningDaemon, wait_until
 from tests.temporary import InTemporaryFolder
 
 
@@ -414,6 +416,58 @@ class AnsweringTheSocket(RunningDaemon):
         self.ask(cmd="quit")
         self.assertSoon(lambda: self.application.quit.called)
         self.assertFalse(paths.SOCKET.exists())
+
+
+class ShowingTheTrayIcon(RunningDaemon):
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(APPLICATION.setPalette, APPLICATION.palette())
+        self.tray = self.daemon._tray
+        self.icon = self.tray._icon
+
+    def test_a_picture_already_shown_is_not_sent_again(self):
+        self.assertPicture(icons.idle(self.text_color(), "gpu", False))
+        for state in (READY, replace(READY, cpu="loading")):
+            self.backend.shown = state
+            self.tray.refresh()
+            self.assertNotSentAgain()
+        self.tray.show_error("broken")
+        self.assertPicture(icons.error(self.text_color()))
+        self.assertNotSentAgain()
+
+    def test_every_change_of_the_picture_is_sent_at_once(self):
+        self.icon.activated.emit(QSystemTrayIcon.ActivationReason.MiddleClick)
+        self.assertPicture(icons.paused())
+        self.icon.activated.emit(QSystemTrayIcon.ActivationReason.MiddleClick)
+        self.assertPicture(icons.idle(self.text_color(), "gpu", False))
+        palette = APPLICATION.palette()
+        palette.setColor(QPalette.ColorRole.WindowText, QColor("#123456"))
+        APPLICATION.setPalette(palette)
+        self.tray.refresh()
+        self.assertPicture(icons.idle(QColor("#123456"), "gpu", False))
+        self.backend.shown = replace(READY, active="cpu", note="moved to the CPU")
+        self.tray.refresh()
+        self.assertPicture(icons.idle(QColor("#123456"), "cpu", False))
+        self.assertIn("moved to the CPU", self.icon.toolTip())
+
+    def test_a_loading_model_still_pulses(self):
+        self.backend.shown = replace(READY, gpu="loading", active=None)
+        self.tray.refresh()
+        first = self.icon.icon().cacheKey()
+        self.assertSoon(lambda: self.icon.icon().cacheKey() != first)
+
+    def assertPicture(self, expected: QIcon) -> None:
+        self.assertEqual(self.icon.icon().pixmap(64, 64).toImage(), expected.pixmap(64, 64).toImage())
+
+    def assertNotSentAgain(self) -> None:
+        sent = self.icon.icon().cacheKey()
+        self.tray.refresh()
+        self.tray._animate()
+        self.assertEqual(self.icon.icon().cacheKey(), sent)
+
+    @staticmethod
+    def text_color() -> QColor:
+        return APPLICATION.palette().color(QPalette.ColorRole.WindowText)
 
 
 class ChangingSettings(RunningDaemon):
