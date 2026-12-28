@@ -9,7 +9,7 @@ updates:
       timezone: "Europe/Warsaw"
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 5
     groups:
       pip-minor-patch:
         patterns: ["*"]
@@ -23,7 +23,7 @@ updates:
       timezone: "Europe/Warsaw"
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 5
     groups:
       docker-minor-patch:
         patterns: ["*"]
@@ -37,7 +37,7 @@ updates:
       timezone: "Europe/Warsaw"
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 5
     groups:
       actions-minor-patch:
         patterns: ["*"]
