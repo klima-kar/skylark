@@ -1,4 +1,4 @@
-FROM docker.io/rocm/dev-ubuntu-24.04:7.2.2-complete
+FROM docker.io/rocm/dev-ubuntu-24.04:7.2.4-complete
 
 ARG CTRANSLATE2=4.7.1
 ARG FASTER_WHISPER=1.2.1
