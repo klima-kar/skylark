@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -22,6 +23,7 @@ from tests.temporary import InTemporaryFolder
 
 ENGLISH_VOICE = "en_US-lessac-medium"
 NO_MODIFIER = Qt.KeyboardModifier.NoModifier
+LOOKS_THE_SAME_WHEN_SETTLED = 6
 
 
 class OpenSettingsWindow(InTemporaryFolder):
@@ -82,11 +84,13 @@ class OpenSettingsWindow(InTemporaryFolder):
         self.solaar_button = button
 
     def open(self) -> None:
+        self.threads_before = set(threading.enumerate())
         self.engine, self.backend = window.open_window("start")
         self.addCleanup(self.close)
         self.assertTrue(self.engine.rootObjects(), self.warnings)
         self.window = sip.cast(self.engine.rootObjects()[0], QQuickWindow)
-        self.wait(200)
+        self.backend.diagnostics.check()
+        self.settle()
 
     def close(self) -> None:
         self.backend.service.polling.stop()
@@ -104,11 +108,41 @@ class OpenSettingsWindow(InTemporaryFolder):
 
     def wait_for_jobs(self) -> None:
         self.wait(3000, lambda: not self.backend.jobs.busy)
-        self.wait(100)
+        self.settle()
+
+    def settle(self) -> None:
+        last_look: object = None
+        times_seen = 0
+
+        def is_settled() -> bool:
+            nonlocal last_look, times_seen
+            look = None if self.is_working() else self.look()
+            times_seen = times_seen + 1 if look and look == last_look else 1
+            last_look = look
+            return times_seen == LOOKS_THE_SAME_WHEN_SETTLED
+
+        self.wait(3000, is_settled)
+        self.assertEqual(times_seen, LOOKS_THE_SAME_WHEN_SETTLED, "the window keeps changing")
+
+    def is_working(self) -> bool:
+        return any(thread.daemon for thread in set(threading.enumerate()) - self.threads_before)
+
+    def look(self) -> list[tuple[object, ...]]:
+        return [
+            (
+                item.metaObject().className(),
+                item.property("text"),
+                item.x(),
+                item.y(),
+                item.width(),
+                item.height(),
+            )
+            for item in self.items()
+        ]
 
     def show_page(self, name: str) -> None:
         self.window.setProperty("page", name)
-        self.wait(200)
+        self.settle()
 
     def items(self) -> list[QQuickItem]:
         return list(_visible_below(self.window.contentItem()))
