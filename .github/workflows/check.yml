@@ -14,12 +14,21 @@ jobs:
       - run: pipx run ruff==0.17.8 check .
   tests:
     runs-on: ubuntu-latest
-    container: registry.fedoraproject.org/fedora:45
     steps:
-      - run: dnf install -y --setopt=install_weak_deps=False git python3 dbus-daemon
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - run: dnf install -y --setopt=install_weak_deps=False $(python3 -c "from skylark.setup.packages import FEDORA; print(*FEDORA)")
-      - run: bin/test
+      - id: week
+        run: echo "number=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/tests-image.tar
+          key: tests-image-${{ steps.week.outputs.number }}-${{ hashFiles('.github/workflows/check.yml', 'docker/tests/Dockerfile', 'skylark/setup/packages.py') }}
+      - name: Build the image with this week's packages
+        if: steps.image.outputs.cache-hit != 'true'
+        run: |
+          packages=$(python3 -c "from skylark.setup.packages import FEDORA; print(*FEDORA)")
+          docker build --build-arg PACKAGES="$packages" --output "type=docker,name=tests,dest=$HOME/tests-image.tar,compression=zstd,force-compression=true" docker/tests
+      - run: docker load --input ~/tests-image.tar
+      - run: docker run --rm -v "$PWD:$PWD" -w "$PWD" tests bin/test

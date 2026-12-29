@@ -45,7 +45,7 @@ class NoComments(unittest.TestCase):
         others = [
             *sources(".toml", ".rules", ".service", ".desktop"),
             *(ROOT / ".github").rglob("*.yml"),
-            ROOT / "docker/whisper/Dockerfile",
+            *(ROOT / "docker").rglob("Dockerfile"),
         ]
         for path in others:
             with self.subTest(path.relative_to(ROOT)):
