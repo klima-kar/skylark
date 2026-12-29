@@ -17,7 +17,7 @@ class MouseButton(OpenSettingsWindow):
         self.assertNotIn("Logitech through Solaar", self.texts())
         self.solaar_installed = True
         self.backend.mouseButton.changed.emit()
-        self.wait(100)
+        self.settle()
         self.assertIn("Logitech through Solaar", self.texts())
         self.assertNotIn("The mouse button alone, or together with this key.", self.texts())
 
@@ -115,7 +115,7 @@ class Knowledge(OpenSettingsWindow):
         name.forceActiveFocus()
         self.press(Qt.Key.Key_X)
         self.press(Qt.Key.Key_Tab)
-        self.wait(100)
+        self.settle()
         self.assertEqual(self.backend.knowledge.places[0]["name"], "Homex")
         self.assertTrue(address.hasActiveFocus())
 
