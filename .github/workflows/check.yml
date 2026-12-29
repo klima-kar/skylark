@@ -24,7 +24,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/tests-image.tar
-          key: tests-image-${{ steps.week.outputs.number }}-${{ hashFiles('docker/tests/Dockerfile', 'skylark/setup/packages.py') }}
+          key: tests-image-${{ steps.week.outputs.number }}-${{ hashFiles('.github/workflows/check.yml', 'docker/tests/Dockerfile', 'skylark/setup/packages.py') }}
       - name: Build the image with this week's packages
         if: steps.image.outputs.cache-hit != 'true'
         run: |
